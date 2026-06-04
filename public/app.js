@@ -463,7 +463,14 @@ document.addEventListener('keydown', (e) => {
   }
 });
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible' && document.body.classList.contains('playing')) tuneIn();
+  if (document.visibilityState !== 'visible' || !document.body.classList.contains('playing')) return;
+  const s = state.current;
+  if (!s) return;
+  // Audio keeps playing in a background tab, so it usually stays in sync on its
+  // own. Only re-tune if it actually drifted (e.g. the browser suspended it) —
+  // otherwise re-seeking causes an audible jump on every tab switch.
+  const { index, offset } = locate(s, estServerNow());
+  if (index !== state.index || Math.abs((audio.currentTime || 0) - offset) > 3) tuneIn();
 });
 window.addEventListener('resize', sizeViz);
 
