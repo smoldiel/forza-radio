@@ -20,6 +20,7 @@ const nextBtn = $('nextBtn');
 const dots = $('dots');
 const volSlider = $('volSlider');
 const volBtn = $('volBtn');
+const reactBtn = $('reactBtn');
 const viz = $('viz');
 const vctx = viz.getContext('2d');
 const vuBars = [...$('vu').querySelectorAll('i')];
@@ -39,6 +40,11 @@ const IS_MOBILE = /Mobi|Android|iPhone|iPad|iPod/i.test(navigator.userAgent)
 const USE_WEBAUDIO = VIZ_REAL && !IS_MOBILE;
 if (USE_WEBAUDIO && !SAME_ORIGIN) audio.crossOrigin = 'anonymous';
 
+// Short "radio tuning" blip played when switching stations (a site asset, same
+// origin — so it works regardless of where the music is hosted).
+const tuneSfx = new Audio('/sfx/tune.mp3');
+tuneSfx.preload = 'auto';
+
 const state = {
   epoch: 0,
   clockOffset: 0,
@@ -49,6 +55,7 @@ const state = {
   switching: false,
   lastVol: 0.8,
   userVol: 0.8,
+  reactOff: false,
   errAt: 0,
   errCount: 0,
 };
@@ -196,6 +203,15 @@ function setupMediaSession() {
   set('previoustrack', () => goToStation(state.stationIndex - 1, -1));
 }
 
+function playTuneSfx() {
+  try {
+    tuneSfx.currentTime = 0;
+    tuneSfx.volume = Math.min(0.6, state.userVol || 0.6);
+    const p = tuneSfx.play();
+    if (p && p.catch) p.catch(() => {});
+  } catch { /* ignore */ }
+}
+
 function prepStation(s) {
   state.current = s;
   state.stationIndex = state.stations.indexOf(s);
@@ -218,6 +234,7 @@ function goToStation(targetIdx, dir) {
   const target = state.stations[idx];
   if (!target || (state.current && target.id === state.current.id)) return;
   state.switching = true;
+  playTuneSfx();
   const wasPlaying = document.body.classList.contains('playing');
 
   applyTheme(target);
@@ -248,7 +265,7 @@ function goToStation(targetIdx, dir) {
 }
 
 // ----- Web Audio graph (visualizer + optional loudness leveling, desktop only) -----
-let audioCtx = null, analyser = null, freqData = null, synthArr = null;
+let audioCtx = null, analyser = null, freqData = null, synthArr = null, beatAnalyser = null, beatData = null;
 function ensureGraph() {
   if (!USE_WEBAUDIO || audioCtx) {
     if (audioCtx && audioCtx.state === 'suspended') audioCtx.resume();
@@ -262,6 +279,16 @@ function ensureGraph() {
     analyser.smoothingTimeConstant = 0.82;
     freqData = new Uint8Array(analyser.frequencyBinCount);
     src.connect(analyser); // tap for the visualizer (pre-leveling = livelier)
+
+    // Separate snappy tap for beat detection: low smoothing + wide dB range so
+    // transients (kick/drums) stay visible instead of saturating.
+    beatAnalyser = audioCtx.createAnalyser();
+    beatAnalyser.fftSize = 256;
+    beatAnalyser.smoothingTimeConstant = 0.5;
+    beatAnalyser.minDecibels = -90;
+    beatAnalyser.maxDecibels = -10;
+    beatData = new Uint8Array(beatAnalyser.frequencyBinCount);
+    src.connect(beatAnalyser);
 
     let tail = src;
     if (LEVEL_AUDIO) {
@@ -326,6 +353,7 @@ function onError() {
 
 // ----- visualizer -----
 let vizW = 0, vizH = 0, dpr = 1;
+let bgPulse = 0, bassAvg = 0;
 function sizeViz() {
   const r = viz.getBoundingClientRect();
   dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -414,6 +442,22 @@ function loop() {
   const data = getSpectrum();
   drawViz(data);
   drawVU(levelOf(data));
+  // Beat-reactive background: punch on bass transients (kick/drums), then decay.
+  const reactive = beatAnalyser && document.body.classList.contains('playing') && !state.reactOff;
+  let target = 0;
+  if (reactive) {
+    beatAnalyser.getByteFrequencyData(beatData);
+    let bass = 0;
+    for (let k = 1; k <= 4; k++) bass += beatData[k];
+    bass = bass / 4 / 255;
+    bassAvg += (bass - bassAvg) * 0.05;
+    target = Math.min(1, Math.max(0, (bass - bassAvg) * 4.5));
+  } else {
+    bassAvg = 0;
+  }
+  // Gentle attack + slow release so it swells with the beat instead of strobing.
+  bgPulse += (target > bgPulse ? 0.14 : 0.05) * (target - bgPulse);
+  document.documentElement.style.setProperty('--pulse', bgPulse.toFixed(3));
 }
 
 // ----- volume -----
@@ -441,6 +485,15 @@ function setupVolume() {
   volBtn.addEventListener('click', () => {
     if (state.userVol > 0) { state.lastVol = state.userVol; setVol(0); }
     else setVol(state.lastVol || 0.8);
+  });
+}
+function setupReact() {
+  state.reactOff = localStorage.getItem('forza:react') === 'off';
+  reactBtn.classList.toggle('off', state.reactOff);
+  reactBtn.addEventListener('click', () => {
+    state.reactOff = !state.reactOff;
+    localStorage.setItem('forza:react', state.reactOff ? 'off' : 'on');
+    reactBtn.classList.toggle('off', state.reactOff);
   });
 }
 
@@ -491,6 +544,7 @@ async function init() {
   requestAnimationFrame(loop);
   setupVolume();
   setupMediaSession();
+  setupReact();
   let data;
   try {
     const t0 = Date.now();
