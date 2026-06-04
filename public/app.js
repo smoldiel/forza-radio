@@ -34,7 +34,14 @@ const LEVEL_AUDIO = !(window.RADIO_CONFIG && window.RADIO_CONFIG.levelAudio === 
 const DJ_EVERY = 3;   // a DJ drops in over every Nth song
 const DUCK = 0.2;     // music volume (× user volume) while a DJ talks
 const MANIFEST_URL = '/manifest.json';
-if (VIZ_REAL && !SAME_ORIGIN) audio.crossOrigin = 'anonymous';
+// Mobile browsers suspend the AudioContext when the tab is backgrounded / the
+// screen locks, which stops playback. So on mobile we skip Web Audio entirely
+// to keep music playing in the background (visualizer falls back to its
+// synthetic animation; ducking falls back to element volume).
+const IS_MOBILE = /Mobi|Android|iPhone|iPad|iPod/i.test(navigator.userAgent)
+  || (navigator.maxTouchPoints > 1 && /Macintosh/.test(navigator.userAgent));
+const USE_WEBAUDIO = VIZ_REAL && !IS_MOBILE;
+if (USE_WEBAUDIO && !SAME_ORIGIN) audio.crossOrigin = 'anonymous';
 
 const state = {
   epoch: 0,
@@ -117,6 +124,7 @@ function renderStationHeader(s) {
 function renderItem(item, skipBump) {
   trackTitle.textContent = item.title || '—';
   trackArtist.textContent = item.artist || '';
+  updateMediaSession(item);
   if (!skipBump) { track.classList.remove('bump'); void track.offsetWidth; track.classList.add('bump'); }
 }
 function swapEmblem() {
@@ -142,6 +150,30 @@ function buildDots() {
 function updateDots() {
   const ch = dots.children;
   for (let i = 0; i < ch.length; i++) ch[i].classList.toggle('active', i === state.stationIndex);
+}
+
+// Lock-screen / notification metadata + controls (and signals the OS that audio
+// is ongoing, which helps mobile keep it playing in the background).
+function updateMediaSession(item) {
+  if (!('mediaSession' in navigator)) return;
+  const s = state.current;
+  try {
+    navigator.mediaSession.metadata = new MediaMetadata({
+      title: (item && item.title) || (s ? s.name : 'Forza Radio'),
+      artist: (item && item.artist) || (s ? s.name : ''),
+      album: s ? s.name : 'Forza Radio',
+      artwork: s && s.logo ? [{ src: new URL(s.logo, location.href).href, sizes: '512x512', type: 'image/webp' }] : [],
+    });
+  } catch { /* MediaMetadata unsupported */ }
+}
+function setupMediaSession() {
+  if (!('mediaSession' in navigator)) return;
+  const ms = navigator.mediaSession;
+  const set = (a, fn) => { try { ms.setActionHandler(a, fn); } catch {} };
+  set('play', () => { if (state.current) tuneIn(); });
+  set('pause', () => audio.pause());
+  set('nexttrack', () => goToStation(state.stationIndex + 1, 1));
+  set('previoustrack', () => goToStation(state.stationIndex - 1, -1));
 }
 
 function prepStation(s) {
@@ -197,7 +229,7 @@ function goToStation(targetIdx, dir) {
 // ----- Web Audio graph (visualizer, loudness leveling, DJ ducking) -----
 let audioCtx = null, analyser = null, freqData = null, synthArr = null, musicGain = null;
 function ensureGraph() {
-  if (!VIZ_REAL || audioCtx) {
+  if (!USE_WEBAUDIO || audioCtx) {
     if (audioCtx && audioCtx.state === 'suspended') audioCtx.resume();
     return;
   }
@@ -440,8 +472,15 @@ function setupVolume() {
 }
 
 // ----- events -----
-audio.addEventListener('playing', () => document.body.classList.add('playing'));
-audio.addEventListener('pause', () => { document.body.classList.remove('playing'); stopDrop(); });
+audio.addEventListener('playing', () => {
+  document.body.classList.add('playing');
+  if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'playing';
+});
+audio.addEventListener('pause', () => {
+  document.body.classList.remove('playing');
+  stopDrop();
+  if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'paused';
+});
 audio.addEventListener('ended', onEnded);
 audio.addEventListener('error', onError);
 
@@ -478,6 +517,7 @@ async function init() {
   sizeViz();
   requestAnimationFrame(loop);
   setupVolume();
+  setupMediaSession();
   let data;
   try {
     const t0 = Date.now();
