@@ -157,26 +157,6 @@ body {
 }
 .nav-arrow:active { transform: scale(0.94); }
 
-/* ---------- ON AIR badge (DJ talking over the music) ---------- */
-.onair {
-  position: absolute; top: 16px; left: 50%;
-  transform: translateX(-50%) translateY(-8px);
-  display: flex; align-items: center; gap: 7px;
-  padding: 5px 13px; border-radius: 999px;
-  background: color-mix(in srgb, var(--accent) 20%, rgba(0, 0, 0, 0.45));
-  border: 1px solid color-mix(in srgb, var(--accent) 55%, transparent);
-  color: #fff; font-family: var(--font-display); font-weight: 600;
-  font-size: 0.62rem; letter-spacing: 0.16em; white-space: nowrap;
-  opacity: 0; pointer-events: none; z-index: 4;
-  transition: opacity 0.3s ease, transform 0.3s ease;
-}
-.onair::before {
-  content: ""; width: 7px; height: 7px; border-radius: 50%;
-  background: var(--accent); box-shadow: 0 0 8px var(--accent);
-  animation: pulse 1.2s ease-in-out infinite;
-}
-.onair.show { opacity: 1; transform: translateX(-50%) translateY(0); }
-
 /* ---------- visualizer + emblem (logo <-> play, no tile) ---------- */
 .emblem-wrap {
   position: relative;
@@ -337,6 +317,24 @@ body.talk .track-title { font-style: italic; }
 }
 .vol-slider::-moz-range-thumb { width: 15px; height: 15px; border-radius: 50%; background: #fff; border: none; cursor: pointer; }
 
+/* Mobile browsers ignore JS-set audio volume, so the slider does nothing there — hide it. */
+body.is-mobile .player-volume { display: none; }
+
+/* ---------- queue (next + recently played) ---------- */
+.queue {
+  width: 100%; max-width: 460px; margin: 0 auto;
+  text-align: center; font-size: 0.72rem; color: var(--muted);
+}
+.q-next b { font-weight: 500; color: var(--text); }
+.q-next span {
+  font-family: var(--font-display); font-weight: 600;
+  letter-spacing: 0.16em; font-size: 0.6rem;
+  color: color-mix(in srgb, var(--accent) 75%, var(--muted));
+  margin-right: 7px;
+}
+.q-recent { margin-top: 6px; opacity: 0.4; display: flex; flex-direction: column; gap: 2px; }
+.q-recent .q-row { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
 /* ---------- station dots ---------- */
 .dots { display: flex; flex-wrap: wrap; justify-content: center; gap: 9px; max-width: 300px; padding: 0 16px; }
 .dots button {
@@ -376,6 +374,7 @@ body.talk .track-title { font-style: italic; }
   .track { margin-top: 14px; }
   .progress { margin-top: 18px; }
   .player-volume { margin-top: 16px; }
+  .q-recent { display: none; }
 }
 
 @media (prefers-reduced-motion: reduce) {

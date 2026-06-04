@@ -20,24 +20,20 @@ const nextBtn = $('nextBtn');
 const dots = $('dots');
 const volSlider = $('volSlider');
 const volBtn = $('volBtn');
-const djAudio = $('djAudio');
-const onair = $('onair');
-const onairText = $('onairText');
 const viz = $('viz');
 const vctx = viz.getContext('2d');
 const vuBars = [...$('vu').querySelectorAll('i')];
+const qNext = $('qNext');
+const qRecent = $('qRecent');
 
 const AUDIO_BASE = ((window.RADIO_CONFIG && window.RADIO_CONFIG.audioBase) || '/audio').replace(/\/$/, '');
 const SAME_ORIGIN = AUDIO_BASE === '/audio' || AUDIO_BASE.startsWith(location.origin);
 const VIZ_REAL = SAME_ORIGIN || !!(window.RADIO_CONFIG && window.RADIO_CONFIG.audioCors);
 const LEVEL_AUDIO = !(window.RADIO_CONFIG && window.RADIO_CONFIG.levelAudio === false);
-const DJ_EVERY = 3;   // a DJ drops in over every Nth song
-const DUCK = 0.2;     // music volume (× user volume) while a DJ talks
 const MANIFEST_URL = '/manifest.json';
 // Mobile browsers suspend the AudioContext when the tab is backgrounded / the
 // screen locks, which stops playback. So on mobile we skip Web Audio entirely
-// to keep music playing in the background (visualizer falls back to its
-// synthetic animation; ducking falls back to element volume).
+// to keep music playing in the background (visualizer falls back to synthetic).
 const IS_MOBILE = /Mobi|Android|iPhone|iPad|iPod/i.test(navigator.userAgent)
   || (navigator.maxTouchPoints > 1 && /Macintosh/.test(navigator.userAgent));
 const USE_WEBAUDIO = VIZ_REAL && !IS_MOBILE;
@@ -60,6 +56,7 @@ const state = {
 const estServerNow = () => Date.now() + state.clockOffset;
 const mod = (n, m) => ((n % m) + m) % m;
 const srcFor = (t) => AUDIO_BASE + '/' + t.path;
+const label = (t) => (t && t.artist ? t.artist + ' — ' : '') + (t ? t.title : '');
 
 function fmt(sec) {
   sec = Math.max(0, Math.floor(sec || 0));
@@ -125,7 +122,22 @@ function renderItem(item, skipBump) {
   trackTitle.textContent = item.title || '—';
   trackArtist.textContent = item.artist || '';
   updateMediaSession(item);
+  updateQueue();
   if (!skipBump) { track.classList.remove('bump'); void track.offsetWidth; track.classList.add('bump'); }
+}
+// Upcoming track + the couple that just played (the schedule is a fixed loop).
+function updateQueue() {
+  const s = state.current;
+  if (!s || !s.tracks.length) return;
+  const n = s.tracks.length, i = state.index;
+  qNext.textContent = label(s.tracks[(i + 1) % n]);
+  qRecent.replaceChildren();
+  for (let k = 1; k <= 2; k++) {
+    const row = document.createElement('div');
+    row.className = 'q-row';
+    row.textContent = label(s.tracks[mod(i - k, n)]);
+    qRecent.appendChild(row);
+  }
 }
 function swapEmblem() {
   emblem.classList.remove('swap'); void emblem.offsetWidth; emblem.classList.add('swap');
@@ -152,8 +164,16 @@ function updateDots() {
   for (let i = 0; i < ch.length; i++) ch[i].classList.toggle('active', i === state.stationIndex);
 }
 
-// Lock-screen / notification metadata + controls (and signals the OS that audio
-// is ongoing, which helps mobile keep it playing in the background).
+// Reflect the current station in the URL so it can be shared/bookmarked.
+function syncStationUrl(id) {
+  try {
+    const u = new URL(location.href);
+    u.searchParams.set('station', id);
+    history.replaceState(null, '', u);
+  } catch { /* ignore */ }
+}
+
+// Lock-screen / notification metadata + controls.
 function updateMediaSession(item) {
   if (!('mediaSession' in navigator)) return;
   const s = state.current;
@@ -180,6 +200,7 @@ function prepStation(s) {
   state.current = s;
   state.stationIndex = state.stations.indexOf(s);
   updateDots();
+  syncStationUrl(s.id);
   applyTheme(s);
   renderStationHeader(s);
   swapEmblem();
@@ -197,7 +218,6 @@ function goToStation(targetIdx, dir) {
   const target = state.stations[idx];
   if (!target || (state.current && target.id === state.current.id)) return;
   state.switching = true;
-  stopDrop();
   const wasPlaying = document.body.classList.contains('playing');
 
   applyTheme(target);
@@ -209,6 +229,7 @@ function goToStation(targetIdx, dir) {
     state.current = target;
     state.stationIndex = idx;
     updateDots();
+    syncStationUrl(target.id);
     localStorage.setItem('forza:station', target.id);
     renderStationHeader(target);
     const loc = locate(target, estServerNow());
@@ -226,8 +247,8 @@ function goToStation(targetIdx, dir) {
   }, 200);
 }
 
-// ----- Web Audio graph (visualizer, loudness leveling, DJ ducking) -----
-let audioCtx = null, analyser = null, freqData = null, synthArr = null, musicGain = null;
+// ----- Web Audio graph (visualizer + optional loudness leveling, desktop only) -----
+let audioCtx = null, analyser = null, freqData = null, synthArr = null;
 function ensureGraph() {
   if (!USE_WEBAUDIO || audioCtx) {
     if (audioCtx && audioCtx.state === 'suspended') audioCtx.resume();
@@ -256,54 +277,9 @@ function ensureGraph() {
       src.connect(lev); lev.connect(makeup); makeup.connect(lim);
       tail = lim;
     }
-    // musicGain is lowered while a DJ talks over the track (ducking).
-    musicGain = audioCtx.createGain();
-    tail.connect(musicGain);
-    musicGain.connect(audioCtx.destination);
-  } catch { audioCtx = null; analyser = null; musicGain = null; }
+    tail.connect(audioCtx.destination);
+  } catch { audioCtx = null; analyser = null; }
 }
-
-// ----- DJ drops (voice over ducked music) -----
-let dropTimer = 0, djActive = false;
-function duckOn() {
-  if (musicGain && audioCtx) musicGain.gain.setTargetAtTime(DUCK, audioCtx.currentTime, 0.12);
-  else audio.volume = state.userVol * DUCK;
-}
-function duckOff() {
-  if (musicGain && audioCtx) musicGain.gain.setTargetAtTime(1, audioCtx.currentTime, 0.18);
-  else audio.volume = state.userVol;
-}
-function showOnAir(on, title) {
-  onair.classList.toggle('show', on);
-  if (on) onairText.textContent = title ? 'ON AIR · ' + title : 'ON AIR';
-}
-function stopDrop() {
-  if (dropTimer) { clearTimeout(dropTimer); dropTimer = 0; }
-  if (djActive) { djActive = false; try { djAudio.pause(); } catch {} }
-  duckOff();
-  showOnAir(false);
-}
-function playDrop(clip) {
-  djActive = true;
-  djAudio.src = AUDIO_BASE + '/' + clip.path;
-  djAudio.volume = state.userVol;
-  duckOn();
-  showOnAir(true, clip.title);
-  const p = djAudio.play();
-  if (p && p.catch) p.catch(() => { djActive = false; duckOff(); showOnAir(false); });
-}
-// A DJ drops in over every Nth song — deterministic, so listeners who are with
-// the broadcast from that song's start hear it together; late tune-ins skip it.
-function maybeDrop(i, offset) {
-  const s = state.current;
-  const clips = s && s.djClips;
-  if (!clips || !clips.length || offset > 2.5) return;
-  if (mod(i, DJ_EVERY) !== DJ_EVERY - 1) return;
-  const clip = clips[Math.floor(i / DJ_EVERY) % clips.length];
-  dropTimer = setTimeout(() => { dropTimer = 0; playDrop(clip); }, Math.max(300, (1.3 - offset) * 1000));
-}
-djAudio.addEventListener('ended', () => { djActive = false; duckOff(); showOnAir(false); });
-djAudio.addEventListener('error', () => { if (djActive) { djActive = false; duckOff(); showOnAir(false); } });
 
 // ----- playback -----
 function tuneIn() {
@@ -316,7 +292,6 @@ function playTrack(index, offset) {
   const s = state.current;
   const t = s && s.tracks[index];
   if (!t) return;
-  stopDrop();
   state.index = index;
   renderItem(t);
   audio.src = srcFor(t);
@@ -328,7 +303,6 @@ function playTrack(index, offset) {
     ensureGraph();
     const p = audio.play();
     if (p && p.catch) p.catch(() => { /* blocked until a user gesture */ });
-    maybeDrop(index, offset);
   };
   audio.addEventListener('loadedmetadata', onMeta);
   audio.load();
@@ -449,7 +423,6 @@ function setVol(x) {
   x = Math.max(0, Math.min(1, x));
   state.userVol = x;
   audio.volume = x;
-  djAudio.volume = x;
   volSlider.value = x;
   localStorage.setItem('forza:vol', String(x));
   paintVol(x);
@@ -478,7 +451,6 @@ audio.addEventListener('playing', () => {
 });
 audio.addEventListener('pause', () => {
   document.body.classList.remove('playing');
-  stopDrop();
   if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'paused';
 });
 audio.addEventListener('ended', onEnded);
@@ -514,6 +486,7 @@ document.addEventListener('visibilitychange', () => {
 window.addEventListener('resize', sizeViz);
 
 async function init() {
+  if (IS_MOBILE) document.body.classList.add('is-mobile');
   sizeViz();
   requestAnimationFrame(loop);
   setupVolume();
@@ -539,8 +512,12 @@ async function init() {
   sizeViz();
   state.stations.forEach((s) => { if (s.logo) { const img = new Image(); img.src = s.logo; } });
   buildDots();
+  const urlId = new URLSearchParams(location.search).get('station');
   const savedId = localStorage.getItem('forza:station');
-  prepStation(state.stations.find((s) => s.id === savedId) || state.stations[0]);
+  const initial = state.stations.find((s) => s.id === urlId)
+    || state.stations.find((s) => s.id === savedId)
+    || state.stations[0];
+  prepStation(initial);
   setInterval(syncClock, 30000);
 }
 

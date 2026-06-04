@@ -8,8 +8,7 @@
   "scripts": {
     "start": "node server.js",
     "dev": "node --watch server.js",
-    "build": "node scripts/build-manifest.js",
-    "dj": "node scripts/gen-dj.js"
+    "build": "node scripts/build-manifest.js"
   },
   "engines": {
     "node": ">=18"
