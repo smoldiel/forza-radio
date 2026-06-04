@@ -1,0 +1,14 @@
+{
+  "name": "Forza Radio",
+  "short_name": "FORZA",
+  "description": "The first & only Forza Horizon 6 online radio — a synced fan broadcast.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#07080d",
+  "theme_color": "#07080d",
+  "icons": [
+    { "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }
+  ]
+}

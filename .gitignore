@@ -1,0 +1,8 @@
+node_modules/
+.cache/
+*.log
+.DS_Store
+
+# Audio is large — it lives in object storage (R2/CDN), not in git.
+# Keep it locally for dev; production reads paths from public/manifest.json.
+forza-soundtracks/

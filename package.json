@@ -1,0 +1,21 @@
+{
+  "name": "forza-online-radio",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Forza Horizon style synced web radio",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node --watch server.js",
+    "build": "node scripts/build-manifest.js",
+    "dj": "node scripts/gen-dj.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "express": "^4.19.2",
+    "music-metadata": "^10.6.0"
+  }
+}
