@@ -14,4 +14,4 @@
 // levelAudio: выравнивание громкости треков на лету (компрессор + лимитер),
 // чтобы тихие и громкие треки звучали ровнее. По умолчанию включено; поставь
 // false, чтобы отключить.
-window.RADIO_CONFIG = { audioBase: "", audioCors: false, levelAudio: true };
+window.RADIO_CONFIG = { audioBase: "https://audio.forzaradio.com", audioCors: true, levelAudio: true };
