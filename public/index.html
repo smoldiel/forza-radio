@@ -16,6 +16,7 @@
 </head>
 <body>
   <div class="bg" aria-hidden="true">
+    <canvas id="gl" class="gl"></canvas>
     <span class="blob blob-a"></span>
     <span class="blob blob-b"></span>
     <span class="blob blob-c"></span>
@@ -42,9 +43,13 @@
     </div>
 
     <div class="topbar-right">
-      <button id="reactBtn" class="react-btn" aria-label="Reactive background on/off" title="Reactive background">
-        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
-          <line x1="6" y1="13" x2="6" y2="18" /><line x1="12" y1="8" x2="12" y2="18" /><line x1="18" y1="4" x2="18" y2="18" />
+      <button id="reactBtn" class="react-btn" aria-label="Background motion on/off" title="Background motion">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="4.2" />
+          <line x1="12" y1="2.5" x2="12" y2="4.5" /><line x1="12" y1="19.5" x2="12" y2="21.5" />
+          <line x1="2.5" y1="12" x2="4.5" y2="12" /><line x1="19.5" y1="12" x2="21.5" y2="12" />
+          <line x1="5.2" y1="5.2" x2="6.6" y2="6.6" /><line x1="17.4" y1="17.4" x2="18.8" y2="18.8" />
+          <line x1="5.2" y1="18.8" x2="6.6" y2="17.4" /><line x1="17.4" y1="6.6" x2="18.8" y2="5.2" />
         </svg>
       </button>
       <div class="live">

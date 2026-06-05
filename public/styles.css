@@ -30,8 +30,12 @@ body {
 /* ---------- animated background ---------- */
 .bg {
   position: fixed; inset: 0; z-index: -1; overflow: hidden;
-  transform: scale(calc(1 + var(--pulse, 0) * 0.025));
 }
+.gl { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+body.gl-active .blob, body.gl-active .flash, body.gl-active .vignette { display: none; }
+/* GL path reacts to the beat purely via flow SPEED (in the shader) — no brightness
+   or scale pumping. The geometric scale-pulse stays only on the CSS-blob fallback. */
+body:not(.gl-active) .bg { transform: scale(calc(1 + var(--pulse, 0) * 0.025)); }
 .blob {
   position: absolute;
   width: 60vmax; height: 60vmax;

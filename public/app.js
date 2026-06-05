@@ -21,6 +21,7 @@ const dots = $('dots');
 const volSlider = $('volSlider');
 const volBtn = $('volBtn');
 const reactBtn = $('reactBtn');
+const glCanvas = $('gl');
 const viz = $('viz');
 const vctx = viz.getContext('2d');
 const vuBars = [...$('vu').querySelectorAll('i')];
@@ -110,6 +111,7 @@ function locate(station, atMs) {
 function applyTheme(s) {
   document.documentElement.style.setProperty('--accent', s.color);
   document.documentElement.style.setProperty('--accent2', s.color2);
+  if (gl) setGLColors(s);
 }
 function renderStationHeader(s) {
   emblemGlyph.textContent = s.glyph;
@@ -415,6 +417,85 @@ function drawVU(level) {
   }
 }
 
+// ----- WebGL flowing "liquid" gradient background -----
+const GL_FS = `precision highp float;
+uniform vec2 u_res; uniform float u_time; uniform vec3 u_c1; uniform vec3 u_c2;
+vec2 hash(vec2 p){p=vec2(dot(p,vec2(127.1,311.7)),dot(p,vec2(269.5,183.3)));return -1.0+2.0*fract(sin(p)*43758.5453123);}
+float noise(vec2 p){vec2 i=floor(p),f=fract(p);vec2 u=f*f*(3.0-2.0*f);
+ return mix(mix(dot(hash(i),f),dot(hash(i+vec2(1.0,0.0)),f-vec2(1.0,0.0)),u.x),
+            mix(dot(hash(i+vec2(0.0,1.0)),f-vec2(0.0,1.0)),dot(hash(i+vec2(1.0,1.0)),f-vec2(1.0,1.0)),u.x),u.y);}
+float fbm(vec2 p){float v=0.0,a=0.5;for(int i=0;i<3;i++){v+=a*noise(p);p*=2.0;a*=0.5;}return v;}
+void main(){
+ vec2 uv=gl_FragCoord.xy/u_res;
+ vec2 p=uv;p.x*=u_res.x/u_res.y;p*=1.8;
+ float t=u_time*0.035;
+ vec2 q=vec2(fbm(p+vec2(0.0,t)),fbm(p+vec2(5.2,1.3)-t));
+ vec2 r=vec2(fbm(p+2.5*q+vec2(1.7,9.2)+t*0.6),fbm(p+2.5*q+vec2(8.3,2.8)-t*0.4));
+ float f=clamp(fbm(p+2.5*r)*0.5+0.5,0.0,1.0);
+ float m=clamp(length(r)*0.7,0.0,1.0);
+ vec3 col=mix(u_c1,u_c2,smoothstep(0.25,0.85,f));
+ col=mix(col,(u_c1+u_c2)*0.5,m*0.4);
+ col*=0.18+0.66*f;
+ col*=smoothstep(0.95,0.25,length(uv-0.5));
+ col+=(fract(sin(dot(gl_FragCoord.xy,vec2(12.9898,78.233)))*43758.545)-0.5)*0.012;
+ gl_FragColor=vec4(col,1.0);
+}`;
+let gl = null, glProg = null, glTime = 0, glLast = 0;
+const glU = {};
+const glC = [0.2, 0.95, 0.77, 0.17, 0.71, 1.0];
+const glTarget = glC.slice();
+function hexTo01(h) { const c = hexToRgb(h); return [c[0] / 255, c[1] / 255, c[2] / 255]; }
+function glShader(type, src) {
+  const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
+  return gl.getShaderParameter(s, gl.COMPILE_STATUS) ? s : null;
+}
+function initGL() {
+  try {
+    gl = glCanvas.getContext('webgl', { alpha: false, antialias: false, depth: false });
+    if (!gl) { gl = null; return false; }
+    const vs = glShader(gl.VERTEX_SHADER, 'attribute vec2 p;void main(){gl_Position=vec4(p,0.0,1.0);}');
+    const fs = glShader(gl.FRAGMENT_SHADER, GL_FS);
+    if (!vs || !fs) { gl = null; return false; }
+    glProg = gl.createProgram(); gl.attachShader(glProg, vs); gl.attachShader(glProg, fs); gl.linkProgram(glProg);
+    if (!gl.getProgramParameter(glProg, gl.LINK_STATUS)) { gl = null; return false; }
+    gl.useProgram(glProg);
+    const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, -1, 1, 1, -1, 1, 1]), gl.STATIC_DRAW);
+    const lp = gl.getAttribLocation(glProg, 'p'); gl.enableVertexAttribArray(lp); gl.vertexAttribPointer(lp, 2, gl.FLOAT, false, 0, 0);
+    for (const k of ['res', 'time', 'c1', 'c2']) glU[k] = gl.getUniformLocation(glProg, 'u_' + k);
+    sizeGL();
+    if (state.current) setGLColors(state.current);
+    document.body.classList.add('gl-active');
+    return true;
+  } catch { gl = null; return false; }
+}
+function sizeGL() {
+  if (!gl) return;
+  glCanvas.width = Math.max(2, Math.round(window.innerWidth * 0.55));
+  glCanvas.height = Math.max(2, Math.round(window.innerHeight * 0.55));
+  gl.viewport(0, 0, glCanvas.width, glCanvas.height);
+}
+function setGLColors(s) {
+  const a = hexTo01(s.color), b = hexTo01(s.color2);
+  glTarget[0] = a[0]; glTarget[1] = a[1]; glTarget[2] = a[2];
+  glTarget[3] = b[0]; glTarget[4] = b[1]; glTarget[5] = b[2];
+}
+function drawGL(pulse) {
+  if (!gl) return;
+  const now = performance.now();
+  const dt = glLast ? Math.min(0.05, (now - glLast) / 1000) : 0; // clamp to avoid jumps after a hidden tab
+  glLast = now;
+  // The beat speeds up the flow (transformation speed) instead of flashing brightness — motion, not strobe.
+  const speed = state.reactOff ? 1.0 : 1.0 + (pulse || 0) * 2.0;
+  glTime += dt * speed;
+  for (let i = 0; i < 6; i++) glC[i] += (glTarget[i] - glC[i]) * 0.05;
+  gl.uniform2f(glU.res, glCanvas.width, glCanvas.height);
+  gl.uniform1f(glU.time, glTime);
+  gl.uniform3f(glU.c1, glC[0], glC[1], glC[2]);
+  gl.uniform3f(glU.c2, glC[3], glC[4], glC[5]);
+  gl.drawArrays(gl.TRIANGLES, 0, 6);
+}
+
 // ----- main loop -----
 function loop() {
   requestAnimationFrame(loop);
@@ -458,6 +539,7 @@ function loop() {
   // Gentle attack + slow release so it swells with the beat instead of strobing.
   bgPulse += (target > bgPulse ? 0.14 : 0.05) * (target - bgPulse);
   document.documentElement.style.setProperty('--pulse', bgPulse.toFixed(3));
+  if (gl) drawGL(bgPulse);
 }
 
 // ----- volume -----
@@ -536,7 +618,7 @@ document.addEventListener('visibilitychange', () => {
   const { index, offset } = locate(s, estServerNow());
   if (index !== state.index || Math.abs((audio.currentTime || 0) - offset) > 3) tuneIn();
 });
-window.addEventListener('resize', sizeViz);
+window.addEventListener('resize', () => { sizeViz(); sizeGL(); });
 
 async function init() {
   if (IS_MOBILE) document.body.classList.add('is-mobile');
@@ -566,6 +648,7 @@ async function init() {
   sizeViz();
   state.stations.forEach((s) => { if (s.logo) { const img = new Image(); img.src = s.logo; } });
   buildDots();
+  initGL();
   const urlId = new URLSearchParams(location.search).get('station');
   const savedId = localStorage.getItem('forza:station');
   const initial = state.stations.find((s) => s.id === urlId)
