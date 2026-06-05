@@ -419,7 +419,7 @@ function drawVU(level) {
 
 // ----- WebGL flowing "liquid" gradient background -----
 const GL_FS = `precision highp float;
-uniform vec2 u_res; uniform float u_time; uniform vec3 u_c1; uniform vec3 u_c2;
+uniform vec2 u_res; uniform float u_time; uniform vec3 u_c1; uniform vec3 u_c2; uniform float u_warp;
 vec2 hash(vec2 p){p=vec2(dot(p,vec2(127.1,311.7)),dot(p,vec2(269.5,183.3)));return -1.0+2.0*fract(sin(p)*43758.5453123);}
 float noise(vec2 p){vec2 i=floor(p),f=fract(p);vec2 u=f*f*(3.0-2.0*f);
  return mix(mix(dot(hash(i),f),dot(hash(i+vec2(1.0,0.0)),f-vec2(1.0,0.0)),u.x),
@@ -429,9 +429,10 @@ void main(){
  vec2 uv=gl_FragCoord.xy/u_res;
  vec2 p=uv;p.x*=u_res.x/u_res.y;p*=1.8;
  float t=u_time*0.035;
+ float w=2.5*u_warp;
  vec2 q=vec2(fbm(p+vec2(0.0,t)),fbm(p+vec2(5.2,1.3)-t));
- vec2 r=vec2(fbm(p+2.5*q+vec2(1.7,9.2)+t*0.6),fbm(p+2.5*q+vec2(8.3,2.8)-t*0.4));
- float f=clamp(fbm(p+2.5*r)*0.5+0.5,0.0,1.0);
+ vec2 r=vec2(fbm(p+w*q+vec2(1.7,9.2)+t*0.6),fbm(p+w*q+vec2(8.3,2.8)-t*0.4));
+ float f=clamp(fbm(p+w*r)*0.5+0.5,0.0,1.0);
  float m=clamp(length(r)*0.7,0.0,1.0);
  vec3 col=mix(u_c1,u_c2,smoothstep(0.25,0.85,f));
  col=mix(col,(u_c1+u_c2)*0.5,m*0.4);
@@ -462,7 +463,7 @@ function initGL() {
     const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b);
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, -1, 1, 1, -1, 1, 1]), gl.STATIC_DRAW);
     const lp = gl.getAttribLocation(glProg, 'p'); gl.enableVertexAttribArray(lp); gl.vertexAttribPointer(lp, 2, gl.FLOAT, false, 0, 0);
-    for (const k of ['res', 'time', 'c1', 'c2']) glU[k] = gl.getUniformLocation(glProg, 'u_' + k);
+    for (const k of ['res', 'time', 'c1', 'c2', 'warp']) glU[k] = gl.getUniformLocation(glProg, 'u_' + k);
     sizeGL();
     if (state.current) setGLColors(state.current);
     document.body.classList.add('gl-active');
@@ -485,12 +486,14 @@ function drawGL(pulse) {
   const now = performance.now();
   const dt = glLast ? Math.min(0.05, (now - glLast) / 1000) : 0; // clamp to avoid jumps after a hidden tab
   glLast = now;
-  // The beat speeds up the flow (transformation speed) instead of flashing brightness — motion, not strobe.
-  const speed = state.reactOff ? 1.0 : 1.0 + (pulse || 0) * 2.0;
-  glTime += dt * speed;
+  // The beat drives MOTION, not brightness: it speeds up the flow AND folds the
+  // domain-warp harder, so the texture visibly churns on kicks. Never a flash.
+  const p = state.reactOff ? 0 : (pulse || 0);
+  glTime += dt * (1.0 + p * 8.0);
   for (let i = 0; i < 6; i++) glC[i] += (glTarget[i] - glC[i]) * 0.05;
   gl.uniform2f(glU.res, glCanvas.width, glCanvas.height);
   gl.uniform1f(glU.time, glTime);
+  gl.uniform1f(glU.warp, 1.0 + p * 0.7);
   gl.uniform3f(glU.c1, glC[0], glC[1], glC[2]);
   gl.uniform3f(glU.c2, glC[3], glC[4], glC[5]);
   gl.drawArrays(gl.TRIANGLES, 0, 6);
@@ -532,12 +535,13 @@ function loop() {
     for (let k = 1; k <= 4; k++) bass += beatData[k];
     bass = bass / 4 / 255;
     bassAvg += (bass - bassAvg) * 0.05;
-    target = Math.min(1, Math.max(0, (bass - bassAvg) * 4.5));
+    target = Math.min(1, Math.max(0, (bass - bassAvg) * 6.5));
   } else {
     bassAvg = 0;
   }
-  // Gentle attack + slow release so it swells with the beat instead of strobing.
-  bgPulse += (target > bgPulse ? 0.14 : 0.05) * (target - bgPulse);
+  // Snappy attack, quick-ish release: each kick is a DISTINCT surge (visible per-beat
+  // pumping of the flow), not a smeared average. Speed, not brightness, so no strobe.
+  bgPulse += (target > bgPulse ? 0.35 : 0.10) * (target - bgPulse);
   document.documentElement.style.setProperty('--pulse', bgPulse.toFixed(3));
   if (gl) drawGL(bgPulse);
 }
