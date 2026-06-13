@@ -130,6 +130,8 @@
     <span class="credit-links">
       <button id="suggestBtn" class="credit-link" type="button">Suggest a track</button>
       <i>·</i>
+      <button id="embedBtn" class="credit-link" type="button">Embed</button>
+      <i>·</i>
       <a class="credit-link" href="mailto:ideas@forzaradio.com?subject=Forza%20Radio%20idea">ideas@forzaradio.com</a>
     </span>
   </footer>
@@ -145,6 +147,20 @@
       <div class="modal-row">
         <button id="suggestSend" class="modal-send" type="button">Send</button>
         <span id="suggestStatus" class="modal-status" role="status"></span>
+      </div>
+    </div>
+  </div>
+
+  <div id="embedModal" class="modal" hidden>
+    <div class="modal-backdrop" data-close></div>
+    <div class="modal-card glass" role="dialog" aria-modal="true" aria-labelledby="embedTitle">
+      <button class="modal-close" data-close aria-label="Close">×</button>
+      <h2 id="embedTitle">Embed Forza Radio</h2>
+      <p class="modal-sub">Put this mini-player on your site or stream overlay — it plays the live synced broadcast. Edit width/height to taste; the transparent background drops onto any page.</p>
+      <textarea id="embedCode" rows="4" readonly></textarea>
+      <div class="modal-row">
+        <button id="embedCopy" class="modal-send" type="button">Copy code</button>
+        <span id="embedStatus" class="modal-status" role="status"></span>
       </div>
     </div>
   </div>

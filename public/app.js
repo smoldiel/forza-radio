@@ -728,6 +728,39 @@ suggestSend.addEventListener('click', async () => {
   }
 });
 
+// ----- "embed this widget" modal (iframe snippet for the current station) -----
+const embedModal = $('embedModal');
+const embedCode = $('embedCode');
+const embedCopy = $('embedCopy');
+const embedStatus = $('embedStatus');
+const EMBED_ORIGIN = 'https://forzaradio.com'; // always the public origin, not a preview host
+function embedSnippet() {
+  const id = state.current && state.current.id;
+  const q = id ? '?station=' + encodeURIComponent(id) : '';
+  return `<iframe src="${EMBED_ORIGIN}/embed${q}"\n        width="460" height="120" style="border:0;border-radius:18px;overflow:hidden"\n        title="Forza Radio" allow="autoplay" loading="lazy"></iframe>`;
+}
+function openEmbed() {
+  embedStatus.textContent = '';
+  embedCode.value = embedSnippet();
+  embedModal.hidden = false;
+  embedCode.focus();
+  embedCode.select();
+}
+function closeEmbed() { embedModal.hidden = true; }
+$('embedBtn').addEventListener('click', openEmbed);
+embedModal.addEventListener('click', (e) => { if (e.target.closest('[data-close]')) closeEmbed(); });
+embedCopy.addEventListener('click', async () => {
+  embedCode.focus();
+  embedCode.select();
+  try {
+    await navigator.clipboard.writeText(embedCode.value);
+    embedStatus.textContent = 'Copied! 🤘';
+  } catch {
+    try { document.execCommand('copy'); embedStatus.textContent = 'Copied!'; }
+    catch { embedStatus.textContent = 'Press Ctrl+C to copy'; }
+  }
+});
+
 // ----- events -----
 audio.addEventListener('playing', () => {
   document.body.classList.add('playing');
@@ -749,9 +782,9 @@ prevBtn.addEventListener('click', () => goToStation(state.stationIndex - 1, -1))
 nextBtn.addEventListener('click', () => goToStation(state.stationIndex + 1, 1));
 
 document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape') { closeSuggest(); return; }
+  if (e.key === 'Escape') { closeSuggest(); closeEmbed(); return; }
   if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA')) return;
-  if (!suggestModal.hidden) return; // don't switch stations behind the dialog
+  if (!suggestModal.hidden || !embedModal.hidden) return; // don't switch stations behind a dialog
   if (e.key === 'ArrowLeft') goToStation(state.stationIndex - 1, -1);
   else if (e.key === 'ArrowRight') goToStation(state.stationIndex + 1, 1);
   else if (e.key === ' ') {

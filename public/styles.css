@@ -478,6 +478,7 @@ body.is-mobile .player-volume { display: none; }
 .modal-send:hover { transform: translateY(-1px); }
 .modal-send:disabled { opacity: 0.5; cursor: default; transform: none; }
 .modal-status { color: var(--muted); font-size: 0.8rem; }
+#embedCode { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.78rem; line-height: 1.5; }
 
 /* ---------- credit ---------- */
 .credit {
