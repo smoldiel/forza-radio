@@ -619,25 +619,16 @@ function setupReact() {
 // ----- time-of-day theme (Horizon-style day/night mood for the background) -----
 const ICON_SUN = '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4.2"/><line x1="12" y1="2.5" x2="12" y2="4.5"/><line x1="12" y1="19.5" x2="12" y2="21.5"/><line x1="2.5" y1="12" x2="4.5" y2="12"/><line x1="19.5" y1="12" x2="21.5" y2="12"/><line x1="5.2" y1="5.2" x2="6.6" y2="6.6"/><line x1="17.4" y1="17.4" x2="18.8" y2="18.8"/><line x1="5.2" y1="18.8" x2="6.6" y2="17.4"/><line x1="17.4" y1="6.6" x2="18.8" y2="5.2"/></svg>';
 const ICON_MOON = '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20.5 14.2A8 8 0 0 1 9.8 3.5a7 7 0 1 0 10.7 10.7z"/></svg>';
-const THEME_MODES = ['auto', 'day', 'night'];
-let themeMode = 'auto';
+const THEME_MODES = ['night', 'day'];
+let themeMode = 'night';
 
-// Smooth 0..1 day factor from the local clock: dawn ramp 5–8h, dusk ramp 19–22h,
-// flat day in between, flat night otherwise. No geolocation — just the wall clock.
-function dayFactorClock() {
-  const sstep = (a, b, x) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
-  const d = new Date();
-  const h = d.getHours() + d.getMinutes() / 60;
-  return Math.max(0, sstep(5, 8, h) - sstep(19, 22, h));
-}
-const effDay = () => themeMode === 'day' ? 1 : themeMode === 'night' ? 0 : dayFactorClock();
+// Plain day/night toggle (no auto/clock mode). d = 1 day, 0 night.
 function applyTod(snap) {
-  const d = effDay();
+  const d = themeMode === 'day' ? 1 : 0;
   glDayTarget = d;
   if (snap) glDay = d;
-  themeBtn.innerHTML = d >= 0.5 ? ICON_SUN : ICON_MOON;
-  themeBtn.classList.toggle('auto', themeMode === 'auto');
-  const lbl = themeMode === 'auto' ? 'Theme: Auto (by time)' : themeMode === 'day' ? 'Theme: Day' : 'Theme: Night';
+  themeBtn.innerHTML = d ? ICON_SUN : ICON_MOON;
+  const lbl = d ? 'Theme: Day' : 'Theme: Night';
   themeBtn.title = lbl;
   themeBtn.setAttribute('aria-label', lbl);
   // Non-GL fallback can't read u_day — dim the CSS blobs by the same rough range.
@@ -645,25 +636,77 @@ function applyTod(snap) {
 }
 function setupTheme() {
   const saved = localStorage.getItem('forza:tod');
-  themeMode = THEME_MODES.includes(saved) ? saved : 'auto';
+  themeMode = THEME_MODES.includes(saved) ? saved : 'night';
   applyTod(true);
   themeBtn.addEventListener('click', () => {
-    themeMode = THEME_MODES[(THEME_MODES.indexOf(themeMode) + 1) % THEME_MODES.length];
+    themeMode = themeMode === 'day' ? 'night' : 'day';
     localStorage.setItem('forza:tod', themeMode);
     applyTod(false);
   });
-  // In auto mode the mood follows the clock — re-evaluate every minute.
-  setInterval(() => { if (themeMode === 'auto') applyTod(false); }, 60000);
 }
 
 // ----- "listening now" counter (Pages Function /api/listeners; hides if absent) -----
 const listenersEl = $('listeners');
+const lcNum = $('lcNum');
+const lcDelta = $('lcDelta');
+const lcFlags = $('lcFlags');
 let listenersDead = false;
 let listenerId = sessionStorage.getItem('forza:lid');
 if (!listenerId) {
   listenerId = Math.random().toString(36).slice(2) + Date.now().toString(36);
   sessionStorage.setItem('forza:lid', listenerId);
 }
+
+// Tween the number up/down instead of snapping.
+let lcCur = 0, lcRAF = 0;
+function animateCount(to) {
+  cancelAnimationFrame(lcRAF);
+  if (to === Math.round(lcCur)) { lcCur = to; lcNum.textContent = to; return; }
+  const from = lcCur, start = performance.now(), dur = 650;
+  const step = (t) => {
+    const p = Math.min(1, (t - start) / dur);
+    lcCur = from + (to - from) * (1 - Math.pow(1 - p, 3));
+    lcNum.textContent = Math.round(lcCur);
+    if (p < 1) lcRAF = requestAnimationFrame(step); else { lcCur = to; lcNum.textContent = to; }
+  };
+  lcRAF = requestAnimationFrame(step);
+}
+
+// Net change over ~the last minute ("+3" / "-1"); needs a sample ≥45s old.
+const lcSamples = [];
+function updateDelta(n) {
+  const now = Date.now();
+  lcSamples.push({ t: now, n });
+  while (lcSamples.length > 8) lcSamples.shift();
+  let ref = null;
+  for (const s of lcSamples) if (now - s.t >= 45000) ref = s;
+  const d = ref ? n - ref.n : 0;
+  lcDelta.className = 'lc-delta' + (d > 0 ? ' up' : d < 0 ? ' down' : '');
+  lcDelta.textContent = d > 0 ? `▲ +${d}` : d < 0 ? `▼ ${d}` : '';
+}
+
+// Country flags (images from flagcdn — emoji flags don't render on Windows).
+function renderFlags(countries) {
+  if (!Array.isArray(countries)) return;
+  lcFlags.textContent = '';
+  for (const { cc, n } of countries) {
+    if (!/^[A-Za-z]{2}$/.test(cc || '')) continue;
+    const lc = cc.toLowerCase();
+    const chip = document.createElement('span');
+    chip.className = 'lc-flag';
+    const img = document.createElement('img');
+    img.src = `https://flagcdn.com/20x15/${lc}.png`;
+    img.srcset = `https://flagcdn.com/40x30/${lc}.png 2x`;
+    img.width = 20; img.height = 15; img.alt = cc; img.loading = 'lazy';
+    img.onerror = () => { const t = document.createElement('span'); t.className = 'lc-cc'; t.textContent = cc; chip.replaceChild(t, img); };
+    const num = document.createElement('i');
+    num.textContent = n;
+    chip.append(img, num);
+    lcFlags.append(chip);
+  }
+}
+
+let lcLast = 0;
 async function pingListeners() {
   if (listenersDead || document.visibilityState === 'hidden') return;
   const playing = document.body.classList.contains('playing');
@@ -679,12 +722,21 @@ async function pingListeners() {
     const r = await fetch('/api/listeners', { cache: 'no-store' });
     if (r.status === 404 || r.status === 501) { listenersDead = true; return; } // not deployed/bound
     if (!r.ok) throw 0;
-    const { n } = await r.json();
+    const data = await r.json();
     // KV propagation can lag a few seconds — if we're playing, we count for sure.
-    const shown = Math.max(n | 0, playing ? 1 : 0);
+    const shown = Math.max(data.n | 0, playing ? 1 : 0);
     listenersEl.hidden = shown < 1;
-    if (shown >= 1) listenersEl.innerHTML = `<b>${shown}</b>&nbsp;listening now`;
-  } catch { listenersEl.hidden = true; }
+    if (shown >= 1) {
+      if (shown > lcLast) {
+        listenersEl.classList.add('bump');
+        setTimeout(() => listenersEl.classList.remove('bump'), 600);
+      }
+      lcLast = shown;
+      animateCount(shown);
+      updateDelta(shown);
+      renderFlags(data.countries);
+    }
+  } catch { /* transient network error — keep the last shown value */ }
 }
 setInterval(pingListeners, 30000);
 
@@ -760,6 +812,94 @@ embedCopy.addEventListener('click', async () => {
     catch { embedStatus.textContent = 'Press Ctrl+C to copy'; }
   }
 });
+
+// ----- sleep timer (fades the music out, then pauses) -----
+const sleepBtn = $('sleepBtn');
+const sleepMenu = $('sleepMenu');
+const sleepBadge = $('sleepBadge');
+const sleepOff = $('sleepOff');
+let sleepMode = null;   // null | 'timer' | 'eot'
+let sleepDeadline = 0;  // ms epoch the timer fires (0 = unknown, e.g. end-of-track)
+let sleepTO = 0, sleepIV = 0, sleepEOTonce = null;
+
+function fmtRemain(ms) {
+  const s = Math.max(0, Math.round(ms / 1000));
+  return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
+}
+function updateSleepUI() {
+  const active = sleepMode != null;
+  sleepBtn.classList.toggle('on', active);
+  sleepOff.hidden = !active;
+  if (!active) { sleepBadge.hidden = true; sleepBtn.title = 'Sleep timer'; return; }
+  if (sleepMode === 'eot' && !sleepDeadline) {
+    sleepBadge.hidden = true; sleepBtn.title = 'Sleep at end of track'; return;
+  }
+  const rem = sleepDeadline - Date.now();
+  sleepBadge.hidden = rem <= 0;
+  sleepBadge.textContent = Math.max(1, Math.ceil(rem / 60000));
+  sleepBtn.title = 'Sleep in ' + fmtRemain(rem);
+}
+function clearSleep() {
+  clearTimeout(sleepTO); clearInterval(sleepIV);
+  if (sleepEOTonce) { audio.removeEventListener('ended', sleepEOTonce); sleepEOTonce = null; }
+  sleepMode = null; sleepDeadline = 0; sleepTO = 0; sleepIV = 0;
+  updateSleepUI();
+}
+function fadeAndPause() {
+  const v0 = audio.volume, start = performance.now(), dur = 4000;
+  const step = (t) => {
+    const p = Math.min(1, (t - start) / dur);
+    audio.volume = v0 * (1 - p);
+    if (p < 1) requestAnimationFrame(step);
+    else { audio.pause(); audio.volume = v0; } // restore so the next play is normal
+  };
+  requestAnimationFrame(step);
+}
+function sleepFire() { fadeAndPause(); clearSleep(); }
+function armTimer(ms) {
+  sleepDeadline = Date.now() + ms;
+  clearTimeout(sleepTO); sleepTO = setTimeout(sleepFire, ms);
+  clearInterval(sleepIV); sleepIV = setInterval(updateSleepUI, 1000);
+}
+function startSleep(min) { sleepMode = 'timer'; armTimer(min * 60000); updateSleepUI(); }
+function startSleepEOT() {
+  sleepMode = 'eot';
+  const d = audio.duration;
+  if (d && isFinite(d) && d > 0) armTimer(Math.max(1000, (d - audio.currentTime) * 1000));
+  else { sleepEOTonce = () => sleepFire(); audio.addEventListener('ended', sleepEOTonce, { once: true }); }
+  updateSleepUI();
+}
+function openSleepMenu() { sleepMenu.hidden = false; sleepBtn.setAttribute('aria-expanded', 'true'); updateSleepUI(); }
+function closeSleepMenu() { sleepMenu.hidden = true; sleepBtn.setAttribute('aria-expanded', 'false'); }
+sleepBtn.addEventListener('click', (e) => { e.stopPropagation(); sleepMenu.hidden ? openSleepMenu() : closeSleepMenu(); });
+sleepMenu.addEventListener('click', (e) => {
+  const b = e.target.closest('.sleep-opt');
+  if (!b) return;
+  if (b.dataset.off !== undefined) clearSleep();
+  else if (b.dataset.eot !== undefined) startSleepEOT();
+  else if (b.dataset.min) startSleep(parseInt(b.dataset.min, 10));
+  closeSleepMenu();
+});
+document.addEventListener('click', (e) => { if (!sleepMenu.hidden && !e.target.closest('.sleep-wrap')) closeSleepMenu(); });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !sleepMenu.hidden) closeSleepMenu(); });
+
+// ----- PWA install prompt (footer "Install app", appears when the browser offers it) -----
+const installBtn = $('installBtn');
+const installSep = $('installSep');
+let deferredPrompt = null;
+window.addEventListener('beforeinstallprompt', (e) => {
+  e.preventDefault();
+  deferredPrompt = e;
+  installBtn.hidden = false; installSep.hidden = false;
+});
+installBtn.addEventListener('click', async () => {
+  if (!deferredPrompt) return;
+  deferredPrompt.prompt();
+  try { await deferredPrompt.userChoice; } catch { /* dismissed */ }
+  deferredPrompt = null;
+  installBtn.hidden = true; installSep.hidden = true;
+});
+window.addEventListener('appinstalled', () => { installBtn.hidden = true; installSep.hidden = true; });
 
 // ----- events -----
 audio.addEventListener('playing', () => {

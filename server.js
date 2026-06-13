@@ -19,18 +19,25 @@ app.get('/healthz', (req, res) => res.json({ ok: true }));
 // (prod uses KV; see DEPLOY.md). Keeps the listeners counter and the suggest
 // form fully working on localhost.
 app.use(express.json());
-const pings = new Map(); // listener id -> expiry ms
+const pings = new Map(); // listener id -> { exp, c } (c = страна; в dev — случайная)
 const suggestions = [];
+const DEV_CC = ['DE', 'US', 'GB', 'FR', 'JP', 'BR', 'PL', 'RU', 'UA', 'CA', 'NL', 'ES'];
 app.post('/api/listeners', (req, res) => {
   const id = String((req.body && req.body.id) || '');
   if (!/^[a-z0-9]{8,40}$/.test(id)) return res.status(400).end();
-  pings.set(id, Date.now() + 120000);
+  const prev = pings.get(id);
+  const c = prev ? prev.c : DEV_CC[Math.floor(Math.random() * DEV_CC.length)];
+  pings.set(id, { exp: Date.now() + 120000, c });
   res.status(204).end();
 });
 app.get('/api/listeners', (req, res) => {
   const now = Date.now();
-  for (const [id, exp] of pings) if (exp < now) pings.delete(id);
-  res.set('cache-control', 'no-store').json({ n: pings.size });
+  for (const [id, v] of pings) if (v.exp < now) pings.delete(id);
+  const counts = {};
+  for (const v of pings.values()) counts[v.c] = (counts[v.c] || 0) + 1;
+  const countries = Object.entries(counts)
+    .sort((a, b) => b[1] - a[1]).slice(0, 6).map(([cc, n]) => ({ cc, n }));
+  res.set('cache-control', 'no-store').json({ n: pings.size, countries });
 });
 app.post('/api/suggest', (req, res) => {
   const text = String((req.body && req.body.text) || '').trim().slice(0, 500);

@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <title>FORZA RADIO</title>
+  <title>Forza Radio — Forza Horizon online radio</title>
   <meta name="theme-color" content="#07080d" />
   <meta name="description" content="The first and only Forza Horizon online radio — a synced, non-commercial fan broadcast for Horizon 5 & 6." />
   <!-- Link-preview cards. On production these are rewritten per station
@@ -13,11 +13,14 @@
   <meta property="og:title" content="FORZA RADIO" />
   <meta property="og:description" content="The first and only Forza Horizon online radio — a synced, non-commercial fan broadcast for Horizon 5 & 6." />
   <meta property="og:url" content="https://forzaradio.com/" />
-  <meta property="og:image" content="https://forzaradio.com/icon.svg" />
-  <meta name="twitter:card" content="summary" />
+  <meta property="og:image" content="https://forzaradio.com/og.png" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:image" content="https://forzaradio.com/og.png" />
   <link rel="manifest" href="/manifest.webmanifest" />
   <link rel="icon" href="/icon.svg" type="image/svg+xml" />
-  <link rel="apple-touch-icon" href="/icon.svg" />
+  <link rel="apple-touch-icon" href="/icons/icon-180.png" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet" />
@@ -60,6 +63,26 @@
         </svg>
       </button>
       <button id="themeBtn" class="react-btn theme-btn" aria-label="Theme" title="Theme"></button>
+      <div class="sleep-wrap">
+        <button id="sleepBtn" class="react-btn" aria-label="Sleep timer" title="Sleep timer" aria-haspopup="true" aria-expanded="false">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M9 3h6" />
+            <path d="M12 3v3" />
+            <circle cx="12" cy="14" r="7.4" />
+            <path d="M12 14l3 -2.2" />
+          </svg>
+          <span id="sleepBadge" class="sleep-badge" hidden></span>
+        </button>
+        <div id="sleepMenu" class="sleep-menu" hidden role="menu" aria-label="Sleep timer">
+          <button class="sleep-opt" data-min="15" type="button" role="menuitem">15 min</button>
+          <button class="sleep-opt" data-min="30" type="button" role="menuitem">30 min</button>
+          <button class="sleep-opt" data-min="45" type="button" role="menuitem">45 min</button>
+          <button class="sleep-opt" data-min="60" type="button" role="menuitem">1 hour</button>
+          <button class="sleep-opt" data-min="90" type="button" role="menuitem">1.5 hours</button>
+          <button class="sleep-opt" data-eot type="button" role="menuitem">End of track</button>
+          <button id="sleepOff" class="sleep-opt sleep-off" data-off type="button" role="menuitem" hidden>Turn off</button>
+        </div>
+      </div>
       <div class="live">
         <span id="vu" class="vu" aria-hidden="true"><i></i><i></i><i></i></span>
         LIVE
@@ -122,12 +145,17 @@
       <div id="qRecent" class="q-recent"></div>
     </div>
     <div id="dots" class="dots" aria-label="Stations"></div>
-    <div id="listeners" class="listeners" hidden></div>
+    <div id="listeners" class="listeners" hidden>
+      <span class="lc-main"><b id="lcNum">0</b>&nbsp;listening now</span>
+      <span id="lcDelta" class="lc-delta" aria-hidden="true"></span>
+      <span id="lcFlags" class="lc-flags" aria-hidden="true"></span>
+    </div>
   </main>
 
   <footer class="credit">
     The first &amp; only Forza Horizon online radio — for Horizon 5 &amp; 6 fans. A non-commercial project, made out of love for music &amp; games.
     <span class="credit-links">
+      <button id="installBtn" class="credit-link" type="button" hidden>Install app</button><i id="installSep" hidden>·</i>
       <button id="suggestBtn" class="credit-link" type="button">Suggest a track</button>
       <i>·</i>
       <button id="embedBtn" class="credit-link" type="button">Embed</button>

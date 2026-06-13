@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+  <url><loc>https://forzaradio.com/</loc><changefreq>daily</changefreq><priority>1.0</priority></url>
+  <url><loc>https://forzaradio.com/?station=horizon-pulse</loc><priority>0.7</priority></url>
+  <url><loc>https://forzaradio.com/?station=horizon-bass-arena</loc><priority>0.7</priority></url>
+  <url><loc>https://forzaradio.com/?station=horizon-wave</loc><priority>0.7</priority></url>
+  <url><loc>https://forzaradio.com/?station=horizon-mixtape</loc><priority>0.7</priority></url>
+  <url><loc>https://forzaradio.com/?station=horizon-block-party</loc><priority>0.7</priority></url>
+  <url><loc>https://forzaradio.com/?station=horizon-xs</loc><priority>0.7</priority></url>
+  <url><loc>https://forzaradio.com/?station=epitaph-records</loc><priority>0.7</priority></url>
+  <url><loc>https://forzaradio.com/?station=hospital-records</loc><priority>0.7</priority></url>
+  <url><loc>https://forzaradio.com/?station=gacha-city-radio</loc><priority>0.7</priority></url>
+  <url><loc>https://forzaradio.com/?station=radio-eterna</loc><priority>0.7</priority></url>
+  <url><loc>https://forzaradio.com/?station=sub-pop-records</loc><priority>0.7</priority></url>
+  <url><loc>https://forzaradio.com/?station=horizon-opus</loc><priority>0.7</priority></url>
+</urlset>
