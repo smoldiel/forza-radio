@@ -410,6 +410,66 @@ body.is-mobile .player-volume { display: none; }
   box-shadow: 0 0 12px color-mix(in srgb, var(--accent) 70%, transparent);
 }
 
+/* ---------- listeners counter ---------- */
+.listeners {
+  display: flex; align-items: center; gap: 8px;
+  font-family: var(--font-display); font-weight: 600;
+  font-size: 0.66rem; letter-spacing: 0.2em; text-transform: uppercase;
+  color: var(--muted);
+}
+.listeners::before {
+  content: ""; width: 6px; height: 6px; border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 8px color-mix(in srgb, var(--accent) 70%, transparent);
+}
+.listeners b { color: var(--text); font-weight: 600; }
+
+/* ---------- suggest modal ---------- */
+.modal { position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; padding: 16px; }
+.modal[hidden] { display: none; }
+.modal-backdrop {
+  position: absolute; inset: 0;
+  background: rgba(2, 4, 8, 0.6);
+  backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+}
+.modal-card {
+  position: relative; width: min(420px, 100%);
+  border-radius: 22px; padding: 24px;
+  text-align: left;
+}
+.modal-card h2 { margin: 0 30px 6px 0; font-family: var(--font-display); font-weight: 600; font-size: 1.15rem; }
+.modal-sub { margin: 0 0 14px; color: var(--muted); font-size: 0.8rem; line-height: 1.45; }
+.modal-card textarea, .modal-card input {
+  width: 100%; margin-bottom: 10px; padding: 10px 12px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid var(--border); border-radius: 12px;
+  color: var(--text); font: inherit; font-size: 0.9rem;
+  resize: vertical; outline: none;
+  transition: border-color 0.2s;
+}
+.modal-card textarea:focus, .modal-card input:focus {
+  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+}
+.modal-close {
+  position: absolute; top: 10px; right: 14px;
+  background: none; border: none; cursor: pointer;
+  color: var(--muted); font-size: 1.5rem; line-height: 1;
+  transition: color 0.2s;
+}
+.modal-close:hover { color: var(--text); }
+.modal-row { display: flex; align-items: center; gap: 12px; }
+.modal-send {
+  border: none; border-radius: 999px; padding: 10px 24px;
+  background: linear-gradient(90deg, var(--accent), var(--accent2));
+  color: #06121a; font-family: var(--font-display); font-weight: 600; font-size: 0.88rem;
+  cursor: pointer;
+  transition: transform 0.15s, opacity 0.2s, box-shadow 0.3s;
+  box-shadow: 0 8px 24px -10px color-mix(in srgb, var(--accent) 70%, transparent);
+}
+.modal-send:hover { transform: translateY(-1px); }
+.modal-send:disabled { opacity: 0.5; cursor: default; transform: none; }
+.modal-status { color: var(--muted); font-size: 0.8rem; }
+
 /* ---------- credit ---------- */
 .credit {
   text-align: center; max-width: 640px; margin: 0 auto;
@@ -418,13 +478,16 @@ body.is-mobile .player-volume { display: none; }
   color: rgba(255, 255, 255, 0.22); transition: color 0.3s ease;
 }
 .credit:hover { color: rgba(255, 255, 255, 0.42); }
-.credit-mail {
-  display: block; margin-top: 6px;
+.credit-links { display: block; margin-top: 6px; }
+.credit-links i { font-style: normal; margin: 0 6px; opacity: 0.6; }
+.credit-link {
+  background: none; border: none; padding: 0; cursor: pointer;
+  font: inherit; letter-spacing: 0.08em;
   color: color-mix(in srgb, var(--accent) 55%, rgba(255, 255, 255, 0.35));
-  text-decoration: none; letter-spacing: 0.08em;
+  text-decoration: none;
   transition: color 0.3s ease;
 }
-.credit-mail:hover { color: var(--accent); text-decoration: underline; }
+.credit-link:hover { color: var(--accent); text-decoration: underline; }
 
 /* ---------- small / short screens ---------- */
 @media (max-width: 400px) {

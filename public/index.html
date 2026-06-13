@@ -6,6 +6,15 @@
   <title>FORZA RADIO</title>
   <meta name="theme-color" content="#07080d" />
   <meta name="description" content="The first and only Forza Horizon online radio — a synced, non-commercial fan broadcast for Horizon 5 & 6." />
+  <!-- Link-preview cards. On production these are rewritten per station
+       (?station=...) by functions/index.js — crawlers don't run JS. -->
+  <meta property="og:type" content="website" />
+  <meta property="og:site_name" content="FORZA RADIO" />
+  <meta property="og:title" content="FORZA RADIO" />
+  <meta property="og:description" content="The first and only Forza Horizon online radio — a synced, non-commercial fan broadcast for Horizon 5 & 6." />
+  <meta property="og:url" content="https://forzaradio.com/" />
+  <meta property="og:image" content="https://forzaradio.com/icon.svg" />
+  <meta name="twitter:card" content="summary" />
   <link rel="manifest" href="/manifest.webmanifest" />
   <link rel="icon" href="/icon.svg" type="image/svg+xml" />
   <link rel="apple-touch-icon" href="/icon.svg" />
@@ -114,12 +123,32 @@
       <div id="qRecent" class="q-recent"></div>
     </div>
     <div id="dots" class="dots" aria-label="Stations"></div>
+    <div id="listeners" class="listeners" hidden></div>
   </main>
 
   <footer class="credit">
     The first &amp; only Forza Horizon online radio — for Horizon 5 &amp; 6 fans. A non-commercial project, made out of love for music &amp; games.
-    <a class="credit-mail" href="mailto:ideas@forzaradio.com?subject=Forza%20Radio%20idea">Ideas &amp; requests → ideas@forzaradio.com</a>
+    <span class="credit-links">
+      <button id="suggestBtn" class="credit-link" type="button">Suggest a track</button>
+      <i>·</i>
+      <a class="credit-link" href="mailto:ideas@forzaradio.com?subject=Forza%20Radio%20idea">ideas@forzaradio.com</a>
+    </span>
   </footer>
+
+  <div id="suggestModal" class="modal" hidden>
+    <div class="modal-backdrop" data-close></div>
+    <div class="modal-card glass" role="dialog" aria-modal="true" aria-labelledby="suggestTitle">
+      <button class="modal-close" data-close aria-label="Close">×</button>
+      <h2 id="suggestTitle">Suggest a track</h2>
+      <p class="modal-sub">What should be on the radio? Artist — title, a station idea, anything.</p>
+      <textarea id="suggestText" maxlength="500" rows="4" placeholder="Daft Punk — Aerodynamic"></textarea>
+      <input id="suggestContact" maxlength="120" type="text" placeholder="Contact (optional — email / @telegram)" autocomplete="off" />
+      <div class="modal-row">
+        <button id="suggestSend" class="modal-send" type="button">Send</button>
+        <span id="suggestStatus" class="modal-status" role="status"></span>
+      </div>
+    </div>
+  </div>
 
   <audio id="audio" preload="auto"></audio>
   <noscript>This radio needs JavaScript enabled.</noscript>

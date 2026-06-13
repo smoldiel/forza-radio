@@ -488,18 +488,21 @@ function setGLColors(s) {
   glTarget[0] = a[0]; glTarget[1] = a[1]; glTarget[2] = a[2];
   glTarget[3] = b[0]; glTarget[4] = b[1]; glTarget[5] = b[2];
 }
-function drawGL(pulse) {
+function drawGL(pulse, energy) {
   if (!gl) return;
   const now = performance.now();
   const dt = glLast ? Math.min(0.05, (now - glLast) / 1000) : 0; // clamp to avoid jumps after a hidden tab
   glLast = now;
-  // The beat drives MOTION, not brightness — but through slew filters, so a kick
-  // reads as a smooth surge of flow, never a frame-to-frame lurch. Warp morphs
-  // extra slowly: changing it reshapes the whole fbm pattern, which is the most
-  // visible source of jitter when driven directly by the beat envelope.
+  // The beat drives MOTION, not brightness. Asymmetric slew on flow speed: the
+  // attack is fast (a kick reads as a real punch) but finite — no frame-to-frame
+  // teleport; the release is slow so it breathes back down. The slow bass energy
+  // keeps the flow visibly alive BETWEEN kicks. Warp follows only that slow
+  // energy: warp changes reshape the whole fbm pattern, so per-beat warp = jitter.
   const p = state.reactOff ? 0 : (pulse || 0);
-  glSpeed += (1.0 + p * 4.0 - glSpeed) * 0.06;
-  glWarp += (1.0 + p * 0.5 - glWarp) * 0.012;
+  const e = state.reactOff ? 0 : (energy || 0);
+  const sT = 1.0 + e * 2.0 + p * 7.0;
+  glSpeed += (sT - glSpeed) * (sT > glSpeed ? 0.25 : 0.10);
+  glWarp += (1.0 + e * 0.5 - glWarp) * 0.02;
   glTime += dt * glSpeed;
   for (let i = 0; i < 6; i++) glC[i] += (glTarget[i] - glC[i]) * 0.05;
   gl.uniform2f(glU.res, glCanvas.width, glCanvas.height);
@@ -552,11 +555,11 @@ function loop() {
   } else {
     bassAvg = 0;
   }
-  // Quick attack, softer release: each kick is a distinct surge, but rounded
+  // Quick attack, moderate release: each kick is a distinct surge, but rounded
   // enough that the background never twitches.
-  bgPulse += (target > bgPulse ? 0.25 : 0.08) * (target - bgPulse);
+  bgPulse += (target > bgPulse ? 0.3 : 0.14) * (target - bgPulse);
   if (gl) {
-    drawGL(bgPulse);
+    drawGL(bgPulse, bassAvg);
   } else {
     // CSS-blob fallback reads --pulse; quantize so no-op frames skip style recalc.
     const q = Math.round(bgPulse * 100) / 100;
@@ -604,10 +607,83 @@ function setupReact() {
   });
 }
 
+// ----- "listening now" counter (Pages Function /api/listeners; hides if absent) -----
+const listenersEl = $('listeners');
+let listenersDead = false;
+let listenerId = sessionStorage.getItem('forza:lid');
+if (!listenerId) {
+  listenerId = Math.random().toString(36).slice(2) + Date.now().toString(36);
+  sessionStorage.setItem('forza:lid', listenerId);
+}
+async function pingListeners() {
+  if (listenersDead || document.visibilityState === 'hidden') return;
+  const playing = document.body.classList.contains('playing');
+  try {
+    if (playing) {
+      fetch('/api/listeners', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ id: listenerId }),
+        keepalive: true,
+      }).catch(() => {});
+    }
+    const r = await fetch('/api/listeners', { cache: 'no-store' });
+    if (r.status === 404 || r.status === 501) { listenersDead = true; return; } // not deployed/bound
+    if (!r.ok) throw 0;
+    const { n } = await r.json();
+    // KV propagation can lag a few seconds — if we're playing, we count for sure.
+    const shown = Math.max(n | 0, playing ? 1 : 0);
+    listenersEl.hidden = shown < 1;
+    if (shown >= 1) listenersEl.innerHTML = `<b>${shown}</b>&nbsp;listening now`;
+  } catch { listenersEl.hidden = true; }
+}
+setInterval(pingListeners, 30000);
+
+// ----- suggest-a-track modal (POST /api/suggest; falls back to mailto) -----
+const suggestModal = $('suggestModal');
+const suggestText = $('suggestText');
+const suggestContact = $('suggestContact');
+const suggestSend = $('suggestSend');
+const suggestStatus = $('suggestStatus');
+function openSuggest() {
+  suggestStatus.textContent = '';
+  suggestModal.hidden = false;
+  suggestText.focus();
+}
+function closeSuggest() { suggestModal.hidden = true; }
+$('suggestBtn').addEventListener('click', openSuggest);
+suggestModal.addEventListener('click', (e) => {
+  if (e.target.closest('[data-close]')) closeSuggest();
+});
+suggestSend.addEventListener('click', async () => {
+  const text = suggestText.value.trim();
+  if (!text) { suggestText.focus(); return; }
+  suggestSend.disabled = true;
+  suggestStatus.textContent = 'Sending…';
+  try {
+    const r = await fetch('/api/suggest', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ text, contact: suggestContact.value.trim() }),
+    });
+    if (!r.ok) throw 0;
+    suggestStatus.textContent = 'Got it — thanks! 🤘';
+    suggestText.value = '';
+    setTimeout(() => { closeSuggest(); suggestSend.disabled = false; }, 1400);
+  } catch {
+    // Endpoint missing (local dev / KV not bound yet) — hand off to email.
+    suggestSend.disabled = false;
+    suggestStatus.textContent = 'Opening your mail app…';
+    location.href = 'mailto:ideas@forzaradio.com?subject=' + encodeURIComponent('Forza Radio: track suggestion')
+      + '&body=' + encodeURIComponent(text);
+  }
+});
+
 // ----- events -----
 audio.addEventListener('playing', () => {
   document.body.classList.add('playing');
   if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'playing';
+  pingListeners();
 });
 audio.addEventListener('pause', () => {
   document.body.classList.remove('playing');
@@ -624,7 +700,9 @@ prevBtn.addEventListener('click', () => goToStation(state.stationIndex - 1, -1))
 nextBtn.addEventListener('click', () => goToStation(state.stationIndex + 1, 1));
 
 document.addEventListener('keydown', (e) => {
-  if (e.target && e.target.tagName === 'INPUT') return;
+  if (e.key === 'Escape') { closeSuggest(); return; }
+  if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA')) return;
+  if (!suggestModal.hidden) return; // don't switch stations behind the dialog
   if (e.key === 'ArrowLeft') goToStation(state.stationIndex - 1, -1);
   else if (e.key === 'ArrowRight') goToStation(state.stationIndex + 1, 1);
   else if (e.key === ' ') {
@@ -634,6 +712,7 @@ document.addEventListener('keydown', (e) => {
   }
 });
 document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') pingListeners();
   if (document.visibilityState !== 'visible' || !document.body.classList.contains('playing')) return;
   const s = state.current;
   if (!s) return;
@@ -687,10 +766,21 @@ async function init() {
     || state.stations[0];
   prepStation(initial);
   setInterval(syncClock, 30000);
+  pingListeners();
 }
 
 // PWA: register on deployed sites only (skip localhost so dev edits aren't cached).
+// The SW is network-first, so a normal refresh already shows the latest deploy.
+// This also auto-reloads an ALREADY-OPEN tab once when a new SW takes over (a
+// real update), without looping or reloading on a first-ever visit.
 if ('serviceWorker' in navigator && location.hostname !== 'localhost' && location.hostname !== '127.0.0.1') {
+  const hadController = !!navigator.serviceWorker.controller;
+  let refreshing = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (refreshing || !hadController) return; // skip the first-install claim
+    refreshing = true;
+    location.reload();
+  });
   window.addEventListener('load', () => navigator.serviceWorker.register('/sw.js').catch(() => {}));
 }
 

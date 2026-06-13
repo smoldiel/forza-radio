@@ -15,6 +15,33 @@ app.disable('x-powered-by');
 
 app.get('/healthz', (req, res) => res.json({ ok: true }));
 
+// Dev-only in-memory mirrors of the Cloudflare Pages Functions in functions/api/
+// (prod uses KV; see DEPLOY.md). Keeps the listeners counter and the suggest
+// form fully working on localhost.
+app.use(express.json());
+const pings = new Map(); // listener id -> expiry ms
+const suggestions = [];
+app.post('/api/listeners', (req, res) => {
+  const id = String((req.body && req.body.id) || '');
+  if (!/^[a-z0-9]{8,40}$/.test(id)) return res.status(400).end();
+  pings.set(id, Date.now() + 120000);
+  res.status(204).end();
+});
+app.get('/api/listeners', (req, res) => {
+  const now = Date.now();
+  for (const [id, exp] of pings) if (exp < now) pings.delete(id);
+  res.set('cache-control', 'no-store').json({ n: pings.size });
+});
+app.post('/api/suggest', (req, res) => {
+  const text = String((req.body && req.body.text) || '').trim().slice(0, 500);
+  if (!text) return res.status(400).end();
+  const contact = String((req.body && req.body.contact) || '').trim().slice(0, 120);
+  suggestions.push({ text, contact, at: new Date().toISOString() });
+  console.log('Suggestion:', text, contact ? `(${contact})` : '');
+  res.status(204).end();
+});
+app.get('/api/suggest', (req, res) => res.json(suggestions));
+
 app.use(
   '/audio',
   express.static(soundtracksDir, {

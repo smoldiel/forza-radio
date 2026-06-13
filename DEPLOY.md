@@ -107,7 +107,38 @@ window.RADIO_CONFIG = { audioBase: "https://pub-XXXXXXXX.r2.dev", audioCors: fal
 
 ---
 
-## 5. Обновление музыки
+## 5. Счётчик слушателей и форма «предложи трек» (Pages Functions + KV)
+
+В репозитории есть папка `functions/` — Cloudflare Pages подхватывает её
+автоматически при деплое (это бессерверные функции, бесплатный лимит — 100k
+запросов/день):
+
+- `functions/index.js` — OG-теги под станцию для ссылок вида `/?station=...`
+  (превью в Telegram/Discord/соцсетях). **Работает сразу, настройки не нужны.**
+- `functions/api/listeners.js` — счётчик «N listening now».
+- `functions/api/suggest.js` — приём предложений треков.
+
+Двум последним нужно хранилище (KV), один раз настраивается так:
+
+1. Cloudflare → **Storage & Databases → KV** → **Create namespace**, имя
+   например `forza-radio`.
+2. Проект Pages → **Settings → Bindings** (или Functions) → **KV namespace
+   bindings → Add**: variable name **`RADIO_KV`**, namespace — созданный выше.
+3. Там же в **Environment variables** добавь **`ADMIN_TOKEN`** — любая длинная
+   случайная строка. По ней читаешь накопленные предложения:
+   `https://forzaradio.com/api/suggest?token=<ADMIN_TOKEN>` (JSON, новые сверху).
+4. Передеплой (Deployments → Retry, либо просто следующий `git push`).
+
+Без привязки KV сайт работает как раньше: счётчик не показывается, а форма
+предложений откатывается на письмо в `ideas@forzaradio.com`.
+
+> Почта на домене: Cloudflare → домен → **Email → Email Routing** → создать
+> `ideas@forzaradio.com` → форвард на личный ящик. Бесплатно, личная почта
+> нигде не светится.
+
+---
+
+## 6. Обновление музыки
 
 1. Добавил/убрал файлы в `forza-soundtracks/` (имена — `Артист - Название.mp3`;
    новая папка = новая станция).

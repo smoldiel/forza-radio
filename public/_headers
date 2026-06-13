@@ -1,0 +1,11 @@
+# Cloudflare Pages reads this file. Always revalidate the entry document and the
+# service worker so a fresh deploy is picked up without a hard refresh. (must-
+# revalidate still lets the browser serve an instant 304 when nothing changed.)
+/
+  Cache-Control: public, max-age=0, must-revalidate
+
+/index.html
+  Cache-Control: public, max-age=0, must-revalidate
+
+/sw.js
+  Cache-Control: public, max-age=0, must-revalidate

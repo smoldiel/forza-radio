@@ -1,6 +1,7 @@
-// App-shell service worker. Caches the UI for offline/instant loads.
-// Never caches audio or manifest.json (the schedule + its Date header must be live).
-const CACHE = 'forza-radio-v1';
+// App-shell service worker. NETWORK-FIRST: when online you always get the freshly
+// deployed files (no hard-refresh needed); the cache is only an offline fallback.
+// Audio, the live manifest, and the API always bypass the SW entirely.
+const CACHE = 'forza-radio-v2';
 const SHELL = [
   '/', '/index.html', '/styles.css', '/app.js', '/config.js',
   '/icon.svg', '/manifest.webmanifest',
@@ -20,20 +21,20 @@ self.addEventListener('activate', (e) => {
 
 self.addEventListener('fetch', (e) => {
   const url = new URL(e.request.url);
-  if (e.request.method !== 'GET') return;
-  // Let audio and the live schedule go straight to the network.
-  if (url.pathname.startsWith('/audio') || url.pathname === '/manifest.json') return;
-  // App shell: serve from cache, refresh in the background.
+  if (e.request.method !== 'GET' || url.origin !== location.origin) return;
+  // Audio, the live schedule, and the API must always be live — never the SW.
+  if (url.pathname.startsWith('/audio') || url.pathname.startsWith('/api/') || url.pathname === '/manifest.json') return;
+  // App shell: network-first so a new deploy shows immediately. Cache the fresh
+  // copy as we go; fall back to it only when the network is unavailable.
   e.respondWith(
-    caches.match(e.request).then((cached) => {
-      const network = fetch(e.request).then((res) => {
-        if (res.ok && url.origin === location.origin) {
+    fetch(e.request)
+      .then((res) => {
+        if (res.ok) {
           const copy = res.clone();
           caches.open(CACHE).then((c) => c.put(e.request, copy));
         }
         return res;
-      }).catch(() => cached);
-      return cached || network;
-    })
+      })
+      .catch(() => caches.match(e.request).then((cached) => cached || caches.match('/')))
   );
 });
