@@ -347,15 +347,19 @@ function onError() {
   const s = state.current;
   if (!s || !audio.src) return;
   const now = Date.now();
-  state.errCount = now - state.errAt < 2500 ? state.errCount + 1 : 0;
+  state.errCount = now - state.errAt < 5000 ? state.errCount + 1 : 0;
   state.errAt = now;
   if (state.errCount > s.tracks.length) return;
-  playTrack((state.index + 1) % s.tracks.length, 0);
+  // Paced retry: an immediate retry loop hammers the CDN with dozens of
+  // requests per second when the network is down.
+  setTimeout(() => {
+    if (state.current === s) playTrack((state.index + 1) % s.tracks.length, 0);
+  }, 1000);
 }
 
 // ----- visualizer -----
 let vizW = 0, vizH = 0, dpr = 1;
-let bgPulse = 0, bassAvg = 0;
+let bgPulse = 0, bassAvg = 0, lastPulseVar = -1;
 function sizeViz() {
   const r = viz.getBoundingClientRect();
   dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -441,7 +445,7 @@ void main(){
  col+=(fract(sin(dot(gl_FragCoord.xy,vec2(12.9898,78.233)))*43758.545)-0.5)*0.012;
  gl_FragColor=vec4(col,1.0);
 }`;
-let gl = null, glProg = null, glTime = 0, glLast = 0;
+let gl = null, glProg = null, glTime = 0, glLast = 0, glSpeed = 1, glWarp = 1;
 const glU = {};
 const glC = [0.2, 0.95, 0.77, 0.17, 0.71, 1.0];
 const glTarget = glC.slice();
@@ -452,7 +456,7 @@ function glShader(type, src) {
 }
 function initGL() {
   try {
-    gl = glCanvas.getContext('webgl', { alpha: false, antialias: false, depth: false });
+    gl = glCanvas.getContext('webgl', { alpha: false, antialias: false, depth: false, powerPreference: 'high-performance' });
     if (!gl) { gl = null; return false; }
     const vs = glShader(gl.VERTEX_SHADER, 'attribute vec2 p;void main(){gl_Position=vec4(p,0.0,1.0);}');
     const fs = glShader(gl.FRAGMENT_SHADER, GL_FS);
@@ -472,8 +476,11 @@ function initGL() {
 }
 function sizeGL() {
   if (!gl) return;
-  glCanvas.width = Math.max(2, Math.round(window.innerWidth * 0.55));
-  glCanvas.height = Math.max(2, Math.round(window.innerHeight * 0.55));
+  // The liquid gradient is soft, so it upscales invisibly — render at reduced
+  // resolution and cap it so 4K screens don't pay the full fbm cost per pixel.
+  const scale = Math.min(0.55, 1100 / Math.max(1, window.innerWidth));
+  glCanvas.width = Math.max(2, Math.round(window.innerWidth * scale));
+  glCanvas.height = Math.max(2, Math.round(window.innerHeight * scale));
   gl.viewport(0, 0, glCanvas.width, glCanvas.height);
 }
 function setGLColors(s) {
@@ -486,14 +493,18 @@ function drawGL(pulse) {
   const now = performance.now();
   const dt = glLast ? Math.min(0.05, (now - glLast) / 1000) : 0; // clamp to avoid jumps after a hidden tab
   glLast = now;
-  // The beat drives MOTION, not brightness: it speeds up the flow AND folds the
-  // domain-warp harder, so the texture visibly churns on kicks. Never a flash.
+  // The beat drives MOTION, not brightness — but through slew filters, so a kick
+  // reads as a smooth surge of flow, never a frame-to-frame lurch. Warp morphs
+  // extra slowly: changing it reshapes the whole fbm pattern, which is the most
+  // visible source of jitter when driven directly by the beat envelope.
   const p = state.reactOff ? 0 : (pulse || 0);
-  glTime += dt * (1.0 + p * 8.0);
+  glSpeed += (1.0 + p * 4.0 - glSpeed) * 0.06;
+  glWarp += (1.0 + p * 0.5 - glWarp) * 0.012;
+  glTime += dt * glSpeed;
   for (let i = 0; i < 6; i++) glC[i] += (glTarget[i] - glC[i]) * 0.05;
   gl.uniform2f(glU.res, glCanvas.width, glCanvas.height);
   gl.uniform1f(glU.time, glTime);
-  gl.uniform1f(glU.warp, 1.0 + p * 0.7);
+  gl.uniform1f(glU.warp, glWarp);
   gl.uniform3f(glU.c1, glC[0], glC[1], glC[2]);
   gl.uniform3f(glU.c2, glC[3], glC[4], glC[5]);
   gl.drawArrays(gl.TRIANGLES, 0, 6);
@@ -519,9 +530,11 @@ function loop() {
     cur = loc.offset;
     dur = s.tracks[loc.index].dur;
   }
-  progressFill.style.width = Math.max(0, Math.min(100, (cur / dur) * 100)).toFixed(3) + '%';
-  timeNow.textContent = fmt(cur);
-  timeDur.textContent = fmt(dur);
+  // Quantize/diff DOM writes — identical values every frame still cost style recalc.
+  progressFill.style.width = (Math.round(Math.max(0, Math.min(100, (cur / dur) * 100)) * 10) / 10) + '%';
+  const tN = fmt(cur), tD = fmt(dur);
+  if (timeNow.textContent !== tN) timeNow.textContent = tN;
+  if (timeDur.textContent !== tD) timeDur.textContent = tD;
 
   const data = getSpectrum();
   drawViz(data);
@@ -539,11 +552,19 @@ function loop() {
   } else {
     bassAvg = 0;
   }
-  // Snappy attack, quick-ish release: each kick is a DISTINCT surge (visible per-beat
-  // pumping of the flow), not a smeared average. Speed, not brightness, so no strobe.
-  bgPulse += (target > bgPulse ? 0.35 : 0.10) * (target - bgPulse);
-  document.documentElement.style.setProperty('--pulse', bgPulse.toFixed(3));
-  if (gl) drawGL(bgPulse);
+  // Quick attack, softer release: each kick is a distinct surge, but rounded
+  // enough that the background never twitches.
+  bgPulse += (target > bgPulse ? 0.25 : 0.08) * (target - bgPulse);
+  if (gl) {
+    drawGL(bgPulse);
+  } else {
+    // CSS-blob fallback reads --pulse; quantize so no-op frames skip style recalc.
+    const q = Math.round(bgPulse * 100) / 100;
+    if (q !== lastPulseVar) {
+      lastPulseVar = q;
+      document.documentElement.style.setProperty('--pulse', q);
+    }
+  }
 }
 
 // ----- volume -----
@@ -622,7 +643,13 @@ document.addEventListener('visibilitychange', () => {
   const { index, offset } = locate(s, estServerNow());
   if (index !== state.index || Math.abs((audio.currentTime || 0) - offset) > 3) tuneIn();
 });
-window.addEventListener('resize', () => { sizeViz(); sizeGL(); });
+// Debounced: mobile browsers fire resize when the address bar hides/shows, and
+// reallocating both canvases mid-scroll causes a visible hitch.
+let resizeTimer = 0;
+window.addEventListener('resize', () => {
+  clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(() => { sizeViz(); sizeGL(); }, 150);
+});
 
 async function init() {
   if (IS_MOBILE) document.body.classList.add('is-mobile');

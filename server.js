@@ -31,9 +31,15 @@ const server = app.listen(PORT, async () => {
   console.log(`Forza Radio (dev) on http://localhost:${PORT}`);
   try {
     const manifest = await buildManifest();
-    fs.writeFileSync(path.join(publicDir, 'manifest.json'), JSON.stringify(manifest));
-    const tracks = manifest.stations.reduce((n, s) => n + s.count, 0);
-    console.log(`Ready: ${manifest.stations.length} stations, ${tracks} tracks. Wrote public/manifest.json`);
+    if (!manifest.stations.length) {
+      // No local audio (it lives in R2 on this machine) — don't clobber the
+      // committed manifest.json: it IS the production schedule.
+      console.warn('No local soundtracks found — keeping existing public/manifest.json.');
+    } else {
+      fs.writeFileSync(path.join(publicDir, 'manifest.json'), JSON.stringify(manifest));
+      const tracks = manifest.stations.reduce((n, s) => n + s.count, 0);
+      console.log(`Ready: ${manifest.stations.length} stations, ${tracks} tracks. Wrote public/manifest.json`);
+    }
   } catch (e) {
     console.error('Failed to build manifest:', e.message);
   }
