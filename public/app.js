@@ -21,6 +21,7 @@ const dots = $('dots');
 const volSlider = $('volSlider');
 const volBtn = $('volBtn');
 const reactBtn = $('reactBtn');
+const themeBtn = $('themeBtn');
 const glCanvas = $('gl');
 const viz = $('viz');
 const vctx = viz.getContext('2d');
@@ -423,7 +424,7 @@ function drawVU(level) {
 
 // ----- WebGL flowing "liquid" gradient background -----
 const GL_FS = `precision highp float;
-uniform vec2 u_res; uniform float u_time; uniform vec3 u_c1; uniform vec3 u_c2; uniform float u_warp;
+uniform vec2 u_res; uniform float u_time; uniform vec3 u_c1; uniform vec3 u_c2; uniform float u_warp; uniform float u_day;
 vec2 hash(vec2 p){p=vec2(dot(p,vec2(127.1,311.7)),dot(p,vec2(269.5,183.3)));return -1.0+2.0*fract(sin(p)*43758.5453123);}
 float noise(vec2 p){vec2 i=floor(p),f=fract(p);vec2 u=f*f*(3.0-2.0*f);
  return mix(mix(dot(hash(i),f),dot(hash(i+vec2(1.0,0.0)),f-vec2(1.0,0.0)),u.x),
@@ -441,11 +442,17 @@ void main(){
  vec3 col=mix(u_c1,u_c2,smoothstep(0.25,0.85,f));
  col=mix(col,(u_c1+u_c2)*0.5,m*0.4);
  col*=0.18+0.66*f;
+ // Time-of-day mood (u_day: 0=deep night, 1=bright day) — Horizon-style cycle.
+ // Night = cooler + dimmer (calm); day = warmer + brighter (energetic). Beat
+ // reaction is untouched (it lives in flow speed, not here).
+ col*=mix(vec3(0.86,0.94,1.14),vec3(1.10,1.01,0.88),u_day);
+ col*=mix(0.72,1.14,u_day);
  col*=smoothstep(0.95,0.25,length(uv-0.5));
  col+=(fract(sin(dot(gl_FragCoord.xy,vec2(12.9898,78.233)))*43758.545)-0.5)*0.012;
  gl_FragColor=vec4(col,1.0);
 }`;
 let gl = null, glProg = null, glTime = 0, glLast = 0, glSpeed = 1, glWarp = 1;
+let glDay = 1, glDayTarget = 1; // time-of-day mood: 0 = deep night, 1 = bright day
 const glU = {};
 const glC = [0.2, 0.95, 0.77, 0.17, 0.71, 1.0];
 const glTarget = glC.slice();
@@ -467,7 +474,7 @@ function initGL() {
     const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b);
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, -1, 1, 1, -1, 1, 1]), gl.STATIC_DRAW);
     const lp = gl.getAttribLocation(glProg, 'p'); gl.enableVertexAttribArray(lp); gl.vertexAttribPointer(lp, 2, gl.FLOAT, false, 0, 0);
-    for (const k of ['res', 'time', 'c1', 'c2', 'warp']) glU[k] = gl.getUniformLocation(glProg, 'u_' + k);
+    for (const k of ['res', 'time', 'c1', 'c2', 'warp', 'day']) glU[k] = gl.getUniformLocation(glProg, 'u_' + k);
     sizeGL();
     if (state.current) setGLColors(state.current);
     document.body.classList.add('gl-active');
@@ -505,9 +512,11 @@ function drawGL(pulse, energy) {
   glWarp += (1.0 + e * 0.5 - glWarp) * 0.02;
   glTime += dt * glSpeed;
   for (let i = 0; i < 6; i++) glC[i] += (glTarget[i] - glC[i]) * 0.05;
+  glDay += (glDayTarget - glDay) * 0.03; // slow morph on day↔night toggle / clock drift
   gl.uniform2f(glU.res, glCanvas.width, glCanvas.height);
   gl.uniform1f(glU.time, glTime);
   gl.uniform1f(glU.warp, glWarp);
+  gl.uniform1f(glU.day, glDay);
   gl.uniform3f(glU.c1, glC[0], glC[1], glC[2]);
   gl.uniform3f(glU.c2, glC[3], glC[4], glC[5]);
   gl.drawArrays(gl.TRIANGLES, 0, 6);
@@ -605,6 +614,46 @@ function setupReact() {
     localStorage.setItem('forza:react', state.reactOff ? 'off' : 'on');
     reactBtn.classList.toggle('off', state.reactOff);
   });
+}
+
+// ----- time-of-day theme (Horizon-style day/night mood for the background) -----
+const ICON_SUN = '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4.2"/><line x1="12" y1="2.5" x2="12" y2="4.5"/><line x1="12" y1="19.5" x2="12" y2="21.5"/><line x1="2.5" y1="12" x2="4.5" y2="12"/><line x1="19.5" y1="12" x2="21.5" y2="12"/><line x1="5.2" y1="5.2" x2="6.6" y2="6.6"/><line x1="17.4" y1="17.4" x2="18.8" y2="18.8"/><line x1="5.2" y1="18.8" x2="6.6" y2="17.4"/><line x1="17.4" y1="6.6" x2="18.8" y2="5.2"/></svg>';
+const ICON_MOON = '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20.5 14.2A8 8 0 0 1 9.8 3.5a7 7 0 1 0 10.7 10.7z"/></svg>';
+const THEME_MODES = ['auto', 'day', 'night'];
+let themeMode = 'auto';
+
+// Smooth 0..1 day factor from the local clock: dawn ramp 5–8h, dusk ramp 19–22h,
+// flat day in between, flat night otherwise. No geolocation — just the wall clock.
+function dayFactorClock() {
+  const sstep = (a, b, x) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+  const d = new Date();
+  const h = d.getHours() + d.getMinutes() / 60;
+  return Math.max(0, sstep(5, 8, h) - sstep(19, 22, h));
+}
+const effDay = () => themeMode === 'day' ? 1 : themeMode === 'night' ? 0 : dayFactorClock();
+function applyTod(snap) {
+  const d = effDay();
+  glDayTarget = d;
+  if (snap) glDay = d;
+  themeBtn.innerHTML = d >= 0.5 ? ICON_SUN : ICON_MOON;
+  themeBtn.classList.toggle('auto', themeMode === 'auto');
+  const lbl = themeMode === 'auto' ? 'Theme: Auto (by time)' : themeMode === 'day' ? 'Theme: Day' : 'Theme: Night';
+  themeBtn.title = lbl;
+  themeBtn.setAttribute('aria-label', lbl);
+  // Non-GL fallback can't read u_day — dim the CSS blobs by the same rough range.
+  document.documentElement.style.setProperty('--tod-bright', (0.72 + 0.42 * d).toFixed(3));
+}
+function setupTheme() {
+  const saved = localStorage.getItem('forza:tod');
+  themeMode = THEME_MODES.includes(saved) ? saved : 'auto';
+  applyTod(true);
+  themeBtn.addEventListener('click', () => {
+    themeMode = THEME_MODES[(THEME_MODES.indexOf(themeMode) + 1) % THEME_MODES.length];
+    localStorage.setItem('forza:tod', themeMode);
+    applyTod(false);
+  });
+  // In auto mode the mood follows the clock — re-evaluate every minute.
+  setInterval(() => { if (themeMode === 'auto') applyTod(false); }, 60000);
 }
 
 // ----- "listening now" counter (Pages Function /api/listeners; hides if absent) -----
@@ -737,6 +786,7 @@ async function init() {
   setupVolume();
   setupMediaSession();
   setupReact();
+  setupTheme();
   let data;
   try {
     const t0 = Date.now();

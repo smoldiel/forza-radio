@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Forza Radio — mini player</title>
+  <meta name="robots" content="noindex" />
+  <meta name="color-scheme" content="dark" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/embed.css" />
+</head>
+<body>
+  <div class="widget" id="widget">
+    <button class="logo-btn" id="playBtn" aria-label="Play / pause" title="Play / pause">
+      <img class="logo" id="logo" alt="" />
+      <span class="glyph" id="glyph">★</span>
+      <svg class="play-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l11-6.5z" fill="currentColor" /></svg>
+      <svg class="pause-ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="5.5" width="3.4" height="13" rx="1" fill="currentColor" /><rect x="13.6" y="5.5" width="3.4" height="13" rx="1" fill="currentColor" /></svg>
+    </button>
+
+    <div class="meta">
+      <div class="row1">
+        <span class="station" id="station">—</span>
+        <span class="live" id="liveTag"><i></i>LIVE</span>
+      </div>
+      <div class="title" id="title">—</div>
+      <div class="artist" id="artist"></div>
+    </div>
+
+    <div class="ctrl">
+      <button class="nav" id="prev" aria-label="Previous station"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" /></svg></button>
+      <button class="nav" id="next" aria-label="Next station"><svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" /></svg></button>
+    </div>
+
+    <a class="brand" id="openSite" href="https://forzaradio.com/" target="_blank" rel="noopener">forza<b>radio</b> ↗</a>
+    <div class="progress"><i id="progressFill"></i></div>
+    <audio id="audio" preload="none"></audio>
+  </div>
+
+  <script src="/config.js"></script>
+  <script src="/embed.js"></script>
+</body>
+</html>

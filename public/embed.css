@@ -1,0 +1,118 @@
+:root {
+  --accent: #2ff3c4;
+  --accent2: #2bb6ff;
+  --text: #f4f6fb;
+  --muted: #99a2b3;
+  --font-display: 'Space Grotesk', system-ui, -apple-system, Segoe UI, sans-serif;
+  --font-body: 'Inter', system-ui, -apple-system, Segoe UI, sans-serif;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; overflow: hidden; }
+body { font-family: var(--font-body); color: var(--text); background: transparent; }
+
+/* Compact glass card on a transparent body — blends on dark sites, reads as a
+   card on light ones, and works as an OBS overlay over gameplay. */
+.widget {
+  position: relative;
+  height: 100%;
+  min-height: 96px;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 14px 16px 17px;
+  border-radius: 18px;
+  background: linear-gradient(135deg, rgba(255, 255, 255, 0.05), rgba(255, 255, 255, 0.02)), rgba(8, 10, 16, 0.80);
+  border: 1px solid rgba(255, 255, 255, 0.10);
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--accent) 13%, transparent),
+    0 10px 40px rgba(0, 0, 0, 0.45),
+    0 0 34px color-mix(in srgb, var(--accent) 16%, transparent);
+  -webkit-backdrop-filter: blur(14px) saturate(120%);
+  backdrop-filter: blur(14px) saturate(120%);
+  overflow: hidden;
+  transition: box-shadow 0.5s ease, border-color 0.5s ease;
+}
+
+/* ---- play button / station emblem ---- */
+.logo-btn {
+  position: relative;
+  flex: 0 0 auto;
+  width: 58px; height: 58px;
+  border-radius: 14px;
+  display: grid; place-items: center;
+  border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent);
+  background: radial-gradient(circle at 50% 38%, color-mix(in srgb, var(--accent) 22%, transparent), rgba(255, 255, 255, 0.03));
+  cursor: pointer;
+  color: var(--accent);
+  transition: transform 0.2s ease, box-shadow 0.3s ease, border-color 0.5s ease, background 0.5s ease;
+}
+.logo-btn:hover { transform: translateY(-1px); box-shadow: 0 0 18px color-mix(in srgb, var(--accent) 40%, transparent); }
+.logo { position: absolute; inset: 0; margin: auto; max-width: 74%; max-height: 74%; object-fit: contain; opacity: 0; transition: opacity 0.3s ease; }
+.logo-btn.has-logo .logo { opacity: 1; }
+.logo-btn.has-logo .glyph { display: none; }
+.logo-btn.logo-light .logo { filter: invert(1); }
+.glyph { font-family: var(--font-display); font-weight: 700; font-size: 24px; color: var(--accent); }
+.play-ic, .pause-ic { position: absolute; width: 26px; height: 26px; color: #fff; filter: drop-shadow(0 1px 5px rgba(0, 0, 0, 0.65)); display: none; }
+
+/* stopped: dim the emblem and show the play triangle */
+.widget:not(.playing) .logo { opacity: 0.30; }
+.widget:not(.playing) .glyph { opacity: 0.40; }
+.widget:not(.playing) .play-ic { display: block; }
+/* playing: hovering the emblem reveals pause */
+.widget.playing .logo-btn:hover .logo { opacity: 0.30; }
+.widget.playing .logo-btn:hover .glyph { opacity: 0.40; }
+.widget.playing .logo-btn:hover .pause-ic { display: block; }
+
+/* ---- now playing ---- */
+.meta { flex: 1 1 auto; min-width: 0; }
+.row1 { display: flex; align-items: center; gap: 8px; }
+.station {
+  font-family: var(--font-display); font-weight: 600;
+  font-size: 11px; letter-spacing: 0.14em; text-transform: uppercase;
+  color: var(--muted);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.live { display: inline-flex; align-items: center; gap: 5px; flex: 0 0 auto; font-size: 9px; font-weight: 700; letter-spacing: 0.16em; color: var(--accent); opacity: 0.45; }
+.widget.playing .live { opacity: 1; }
+.live i { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 8px var(--accent); }
+.widget.playing .live i { animation: blink 1.4s ease-in-out infinite; }
+.title { font-family: var(--font-display); font-weight: 600; font-size: 15px; margin-top: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.artist { font-size: 12.5px; color: var(--muted); margin-top: 1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* ---- station switch ---- */
+.ctrl { flex: 0 0 auto; display: flex; gap: 4px; }
+.nav {
+  width: 30px; height: 30px; border-radius: 9px;
+  display: grid; place-items: center;
+  border: 1px solid rgba(255, 255, 255, 0.10);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--text); cursor: pointer; opacity: 0.8;
+  transition: opacity 0.2s ease, border-color 0.3s ease, background 0.2s ease;
+}
+.nav:hover { opacity: 1; border-color: color-mix(in srgb, var(--accent) 45%, transparent); background: rgba(255, 255, 255, 0.07); }
+.nav svg { width: 18px; height: 18px; }
+
+/* ---- backlink to the full site (the distribution hook) ---- */
+.brand {
+  position: absolute; bottom: 8px; right: 14px;
+  font-family: var(--font-display); font-weight: 600;
+  font-size: 10px; letter-spacing: 0.03em;
+  color: var(--muted); text-decoration: none; opacity: 0.55;
+  transition: opacity 0.2s ease;
+}
+.brand b { color: var(--accent); font-weight: 600; }
+.brand:hover { opacity: 1; }
+
+/* ---- progress ---- */
+.progress { position: absolute; left: 0; right: 0; bottom: 0; height: 3px; background: rgba(255, 255, 255, 0.07); }
+.progress i { display: block; height: 100%; width: 0; background: linear-gradient(90deg, var(--accent), var(--accent2)); box-shadow: 0 0 8px var(--accent); transition: width 0.25s linear; }
+
+@keyframes blink { 0%, 100% { opacity: 1; } 50% { opacity: 0.25; } }
+
+@media (max-width: 360px) {
+  .artist { display: none; }
+  .brand { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .widget.playing .live i { animation: none; }
+}

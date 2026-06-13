@@ -152,6 +152,15 @@ body:not(.gl-active) .bg { transform: scale(calc(1 + var(--pulse, 0) * 0.025)); 
 }
 .react-btn:hover { opacity: 1; background: var(--panel-strong); border-color: color-mix(in srgb, var(--accent) 45%, transparent); }
 .react-btn.off { color: var(--muted); opacity: 0.5; }
+/* Theme (day/night) toggle: shares the motion-button styling; the accent dot
+   marks "auto" (following the clock) vs a locked day/night choice. */
+.theme-btn { position: relative; }
+.theme-btn.auto::after {
+  content: ''; position: absolute; top: 5px; right: 5px;
+  width: 5px; height: 5px; border-radius: 50%;
+  background: var(--accent); box-shadow: 0 0 6px var(--accent);
+}
+body:not(.gl-active) .bg { filter: brightness(var(--tod-bright, 1)); }
 
 .live {
   display: flex; align-items: center; gap: 8px;
