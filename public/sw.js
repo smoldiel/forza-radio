@@ -29,9 +29,11 @@ self.addEventListener('fetch', (e) => {
   e.respondWith(
     fetch(e.request)
       .then((res) => {
-        if (res.ok) {
+        // Only cache a complete 200. `res.ok` is also true for 206 Partial
+        // Content (Range requests), which Cache.put() cannot store and throws on.
+        if (res.status === 200) {
           const copy = res.clone();
-          caches.open(CACHE).then((c) => c.put(e.request, copy));
+          caches.open(CACHE).then((c) => c.put(e.request, copy)).catch(() => {});
         }
         return res;
       })
