@@ -200,7 +200,7 @@ function setupMediaSession() {
   if (!('mediaSession' in navigator)) return;
   const ms = navigator.mediaSession;
   const set = (a, fn) => { try { ms.setActionHandler(a, fn); } catch {} };
-  set('play', () => { if (state.current) tuneIn(); });
+  set('play', () => { if (asleep) wake(); else if (state.current) tuneIn(); });
   set('pause', () => audio.pause());
   set('nexttrack', () => goToStation(state.stationIndex + 1, 1));
   set('previoustrack', () => goToStation(state.stationIndex - 1, -1));
@@ -312,6 +312,7 @@ function ensureGraph() {
 }
 
 // ----- playback -----
+let asleep = false; // sleep timer fired → block every auto-resume until wake()
 function tuneIn() {
   const s = state.current;
   if (!s) return;
@@ -319,6 +320,7 @@ function tuneIn() {
   playTrack(index, offset);
 }
 function playTrack(index, offset) {
+  if (asleep) return; // sleeping — nothing may restart playback
   const s = state.current;
   const t = s && s.tracks[index];
   if (!t) return;
@@ -338,6 +340,8 @@ function playTrack(index, offset) {
   audio.load();
 }
 function onEnded() {
+  if (asleep) return;
+  if (sleepMode === 'eot') { goToSleep(); return; } // end-of-track sleep (unknown-duration path)
   const s = state.current;
   if (!s) return;
   let { index, offset } = locate(s, estServerNow());
@@ -345,6 +349,7 @@ function onEnded() {
   playTrack(index, offset);
 }
 function onError() {
+  if (asleep) return;
   const s = state.current;
   if (!s || !audio.src) return;
   const now = Date.now();
@@ -813,14 +818,15 @@ embedCopy.addEventListener('click', async () => {
   }
 });
 
-// ----- sleep timer (fades the music out, then pauses) -----
+// ----- sleep timer (fades the music out, then puts the whole site to sleep) -----
 const sleepBtn = $('sleepBtn');
 const sleepMenu = $('sleepMenu');
 const sleepBadge = $('sleepBadge');
 const sleepOff = $('sleepOff');
+const sleepOverlay = $('sleepOverlay');
 let sleepMode = null;   // null | 'timer' | 'eot'
 let sleepDeadline = 0;  // ms epoch the timer fires (0 = unknown, e.g. end-of-track)
-let sleepTO = 0, sleepIV = 0, sleepEOTonce = null;
+let sleepTO = 0, sleepIV = 0, preSleepVol = 0.8;
 
 function fmtRemain(ms) {
   const s = Math.max(0, Math.round(ms / 1000));
@@ -841,34 +847,58 @@ function updateSleepUI() {
 }
 function clearSleep() {
   clearTimeout(sleepTO); clearInterval(sleepIV);
-  if (sleepEOTonce) { audio.removeEventListener('ended', sleepEOTonce); sleepEOTonce = null; }
   sleepMode = null; sleepDeadline = 0; sleepTO = 0; sleepIV = 0;
   updateSleepUI();
 }
-function fadeAndPause() {
-  const v0 = audio.volume, start = performance.now(), dur = 4000;
+// Fade the music down, then pause. `asleep` is what keeps it off: every
+// auto-resume path (onEnded / onError / visibility re-tune) bails while asleep.
+function fadeAndPause(v0) {
+  const start = performance.now(), dur = 4000;
   const step = (t) => {
+    if (!asleep) return; // woken mid-fade — abort and leave volume to wake()
     const p = Math.min(1, (t - start) / dur);
     audio.volume = v0 * (1 - p);
     if (p < 1) requestAnimationFrame(step);
-    else { audio.pause(); audio.volume = v0; } // restore so the next play is normal
+    else { audio.pause(); audio.volume = v0; } // restore level for the next play
   };
   requestAnimationFrame(step);
 }
-function sleepFire() { fadeAndPause(); clearSleep(); }
+function goToSleep() {
+  if (asleep) return;
+  asleep = true;
+  preSleepVol = audio.volume;
+  clearSleep();          // timer consumed — reset the button/badge
+  showSleepOverlay();
+  fadeAndPause(preSleepVol);
+}
+function wake() {
+  if (!asleep) return;
+  asleep = false;
+  hideSleepOverlay();
+  audio.volume = preSleepVol; // in case we were woken mid-fade
+  if (state.current) tuneIn(); // rejoin the live broadcast
+}
 function armTimer(ms) {
   sleepDeadline = Date.now() + ms;
-  clearTimeout(sleepTO); sleepTO = setTimeout(sleepFire, ms);
+  clearTimeout(sleepTO); sleepTO = setTimeout(goToSleep, ms);
   clearInterval(sleepIV); sleepIV = setInterval(updateSleepUI, 1000);
 }
 function startSleep(min) { sleepMode = 'timer'; armTimer(min * 60000); updateSleepUI(); }
 function startSleepEOT() {
+  // No timer: onEnded() fires goToSleep() the instant the current track ends,
+  // before it would advance — clean, no next-track blip and no duration math.
   sleepMode = 'eot';
-  const d = audio.duration;
-  if (d && isFinite(d) && d > 0) armTimer(Math.max(1000, (d - audio.currentTime) * 1000));
-  else { sleepEOTonce = () => sleepFire(); audio.addEventListener('ended', sleepEOTonce, { once: true }); }
   updateSleepUI();
 }
+function showSleepOverlay() {
+  sleepOverlay.hidden = false;
+  requestAnimationFrame(() => sleepOverlay.classList.add('show'));
+}
+function hideSleepOverlay() {
+  sleepOverlay.classList.remove('show');
+  setTimeout(() => { if (!asleep) sleepOverlay.hidden = true; }, 600);
+}
+sleepOverlay.addEventListener('click', wake);
 function openSleepMenu() { sleepMenu.hidden = false; sleepBtn.setAttribute('aria-expanded', 'true'); updateSleepUI(); }
 function closeSleepMenu() { sleepMenu.hidden = true; sleepBtn.setAttribute('aria-expanded', 'false'); }
 sleepBtn.addEventListener('click', (e) => { e.stopPropagation(); sleepMenu.hidden ? openSleepMenu() : closeSleepMenu(); });
@@ -881,7 +911,10 @@ sleepMenu.addEventListener('click', (e) => {
   closeSleepMenu();
 });
 document.addEventListener('click', (e) => { if (!sleepMenu.hidden && !e.target.closest('.sleep-wrap')) closeSleepMenu(); });
-document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !sleepMenu.hidden) closeSleepMenu(); });
+document.addEventListener('keydown', (e) => {
+  if (asleep) { if (e.key === 'Escape' || e.key === ' ') { e.preventDefault(); wake(); } return; }
+  if (e.key === 'Escape' && !sleepMenu.hidden) closeSleepMenu();
+});
 
 // ----- PWA install prompt (footer "Install app", appears when the browser offers it) -----
 const installBtn = $('installBtn');
