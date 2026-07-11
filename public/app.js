@@ -45,6 +45,7 @@ const plClose = $('plClose');
 const plSubText = $('plSubText');
 const plReset = $('plReset');
 const plList = $('plList');
+const plColorsEl = $('plColors');
 
 const AUDIO_BASE = ((window.RADIO_CONFIG && window.RADIO_CONFIG.audioBase) || '/audio').replace(/\/$/, '');
 const SAME_ORIGIN = AUDIO_BASE === '/audio' || AUDIO_BASE.startsWith(location.origin);
@@ -129,7 +130,7 @@ function playlistFor(s) {
   return (s._pl = pl);
 }
 function savePos() {
-  if (state.live) return;
+  if (liveActive()) return;
   const s = state.current;
   const t = s && s.tracks[state.index];
   if (!t) return;
@@ -140,19 +141,21 @@ function savePos() {
 // Where to drop into a station: live — the broadcast position; personal — where
 // the user left off in it (or the top of their playlist).
 function entryPoint(s) {
-  if (state.live) return locate(s, estServerNow());
+  if (state.live && !s.virtual) return locate(s, estServerNow());
   const p = posAll[s.id];
   const saved = p && s.byTid.get(p.tid);
   const t = saved || playlistFor(s)[0];
   return { index: s.tracks.indexOf(t), offset: saved ? Math.max(0, Math.min(p.t || 0, t.dur - 1)) : 0 };
 }
 function updateLiveUI() {
+  const virtual = !!(state.current && state.current.virtual);
+  liveBtn.hidden = virtual; // My Station has no broadcast — the pill doesn't apply
   liveLabel.textContent = state.live ? 'LIVE' : 'GO LIVE';
   liveBtn.title = state.live ? 'Live broadcast' : 'Return to the live broadcast';
-  document.body.classList.toggle('personal', !state.live);
+  document.body.classList.toggle('personal', !state.live || virtual);
 }
 function goPersonal() {
-  if (!state.live) return;
+  if (!state.live || (state.current && state.current.virtual)) return;
   state.live = false;
   try { localStorage.setItem(MODE_KEY, 'personal'); } catch { /* ignore */ }
   updateLiveUI();
@@ -167,6 +170,124 @@ function goLive() {
   }
   tuneIn();
 }
+// Whether the CURRENT station is actually broadcasting live right now. "My
+// Station" is a personal cross-station mix — it has no schedule of its own,
+// so it's always effectively personal regardless of the global live/personal
+// flag (which belongs to the real stations and shouldn't be disturbed by it).
+function liveActive() {
+  return state.live && !!state.current && !state.current.virtual;
+}
+
+// ----- "My Station": a personal cross-station mix (name, color, own tracklist) -----
+// Membership (which tracks + their base/insertion order) lives in its own
+// localStorage key. Custom reordering, hiding and shuffle within it reuse the
+// EXACT same per-station cfgAll system as real stations (keyed by 'my-station'),
+// so no separate logic is needed for those — only membership is special.
+const MY_KEY = 'forza:my', MY_ID = 'my-station';
+const MY_PRESETS = [
+  ['#ff9d4d', '#ff4d94'], ['#4fe6d2', '#57c8ff'], ['#ff5cce', '#57d6ff'],
+  ['#a64dff', '#ff4dd0'], ['#ff3a72', '#ff6a4d'], ['#e9ef3a', '#f2c62a'],
+  ['#34c6ff', '#2f63ff'], ['#5ed840', '#23b46a'],
+];
+function loadMy() {
+  try { return JSON.parse(localStorage.getItem(MY_KEY)) || {}; } catch { return {}; }
+}
+function saveMy(cfg) {
+  try { localStorage.setItem(MY_KEY, JSON.stringify(cfg)); } catch { /* quota / private mode */ }
+}
+function glyphFor(name) {
+  const words = (name || '').trim().split(/\s+/).filter(Boolean);
+  if (!words.length) return 'MY';
+  return words.length === 1 ? words[0].slice(0, 2).toUpperCase() : (words[0][0] + words[1][0]).toUpperCase();
+}
+function buildMyStation() {
+  const cfg = loadMy();
+  const tracks = (cfg.tids || []).map((tid) => state.allTracksByTid.get(tid)).filter(Boolean);
+  const name = cfg.name || 'My Station';
+  return {
+    id: MY_ID, name, tagline: 'YOUR STATION', virtual: true,
+    color: cfg.color || MY_PRESETS[0][0], color2: cfg.color2 || MY_PRESETS[0][1],
+    glyph: glyphFor(name), freq: null, logo: null,
+    tracks, byTid: new Map(tracks.map((t) => [t.tid, t])), total: 0,
+  };
+}
+// Add/update/remove the virtual station in state.stations as its membership
+// crosses 0 <-> 1+ tracks, keeping stationIndex / state.current consistent.
+// Called after every membership/name/color change.
+function refreshMyStation() {
+  const hasTracks = !!(loadMy().tids || []).length;
+  const idx = state.stations.findIndex((s) => s.virtual);
+  const wasCurrent = !!(state.current && state.current.virtual);
+  if (hasTracks) {
+    const my = buildMyStation();
+    if (idx >= 0) state.stations[idx] = my; else state.stations.push(my);
+    if (wasCurrent) state.current = my;
+  } else if (idx >= 0) {
+    state.stations.splice(idx, 1);
+  }
+  buildDots();
+  if (state.current) state.stationIndex = state.stations.indexOf(state.current);
+  if (wasCurrent && !hasTracks && state.stations.length) {
+    // The station we were looking at just lost its last track — hop off it.
+    const wasPlaying = document.body.classList.contains('playing');
+    prepStation(state.stations[0]);
+    if (wasPlaying) tuneIn();
+  }
+}
+function myTidSet() { return new Set(loadMy().tids || []); }
+function toggleMyTrack(tid) {
+  const cfg = loadMy();
+  const tids = cfg.tids ? cfg.tids.slice() : [];
+  const i = tids.indexOf(tid);
+  const added = i < 0;
+  if (added) tids.push(tid); else tids.splice(i, 1);
+  saveMy({ ...cfg, tids });
+  refreshMyStation();
+  return added;
+}
+function renameMyStation(name) {
+  saveMy({ ...loadMy(), name: (name || '').trim().slice(0, 60) || 'My Station' });
+  refreshMyStation();
+}
+function setMyColor(c, c2) {
+  saveMy({ ...loadMy(), color: c, color2: c2 });
+  refreshMyStation();
+}
+// Name/color editing lives right in the panel header, only for My Station.
+function renderMyStationHead(s) {
+  const isMy = !!(s && s.virtual);
+  plStationEl.contentEditable = isMy ? 'true' : 'false';
+  plStationEl.classList.toggle('editable-name', isMy);
+  plColorsEl.hidden = !isMy;
+  if (!isMy) { plColorsEl.replaceChildren(); return; }
+  plColorsEl.replaceChildren();
+  MY_PRESETS.forEach(([c, c2]) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'pl-swatch' + (s.color === c && s.color2 === c2 ? ' active' : '');
+    b.style.background = `linear-gradient(135deg, ${c}, ${c2})`;
+    b.setAttribute('aria-label', 'Set My Station color');
+    b.addEventListener('click', () => {
+      setMyColor(c, c2);
+      const cur = state.current;
+      if (cur && cur.virtual) { applyTheme(cur); renderMyStationHead(cur); }
+    });
+    plColorsEl.appendChild(b);
+  });
+}
+plStationEl.addEventListener('blur', () => {
+  if (plStationEl.contentEditable !== 'true') return;
+  renameMyStation(plStationEl.textContent);
+  const cur = state.current;
+  if (cur && cur.virtual) {
+    plStationEl.textContent = cur.name;
+    renderStationHeader(cur);
+    buildDots();
+  }
+});
+plStationEl.addEventListener('keydown', (e) => {
+  if (plStationEl.contentEditable === 'true' && e.key === 'Enter') { e.preventDefault(); plStationEl.blur(); }
+});
 
 function fmt(sec) {
   sec = Math.max(0, Math.floor(sec || 0));
@@ -228,6 +349,16 @@ function renderStationHeader(s) {
   stationName.textContent = s.name;
   stationTagline.textContent = s.tagline || 'SYNCED BROADCAST';
   freqEl.textContent = s.freq ? s.freq.toFixed(1) + ' FM' : '';
+  updateLiveUI();
+  updateEmbedAvailability();
+}
+// My Station is a personal mix, not a real broadcast — embedding it on another
+// site wouldn't mean anything (the embed widget always plays the live station).
+function updateEmbedAvailability() {
+  const btn = $('embedBtn');
+  const virtual = !!(state.current && state.current.virtual);
+  btn.disabled = virtual;
+  btn.title = virtual ? "My Station is personal — embed isn't available for it" : '';
 }
 function renderItem(item, skipBump) {
   trackTitle.textContent = item.title || '—';
@@ -387,7 +518,7 @@ function goToStation(targetIdx, dir) {
       state.switching = false;
     }));
 
-    if (wasPlaying) { if (state.live) tuneIn(); else playTrack(loc.index, loc.offset); }
+    if (wasPlaying) { if (liveActive()) tuneIn(); else playTrack(loc.index, loc.offset); }
   }, 200);
 }
 
@@ -470,7 +601,7 @@ function onEnded() {
   if (sleepMode === 'eot') { goToSleep(); return; } // end-of-track sleep (unknown-duration path)
   const s = state.current;
   if (!s) return;
-  if (!state.live) { stepTrack(1); return; } // personal mode: advance the user's playlist
+  if (!liveActive()) { stepTrack(1); return; } // personal mode: advance the user's playlist
   let { index, offset } = locate(s, estServerNow());
   if (index === state.index) { index = (state.index + 1) % s.tracks.length; offset = 0; }
   playTrack(index, offset);
@@ -487,7 +618,7 @@ function onError() {
   // requests per second when the network is down.
   setTimeout(() => {
     if (state.current !== s) return;
-    if (state.live) playTrack((state.index + 1) % s.tracks.length, 0);
+    if (liveActive()) playTrack((state.index + 1) % s.tracks.length, 0);
     else stepTrack(1);
   }, 1000);
 }
@@ -508,7 +639,7 @@ function togglePlay() {
   if (asleep) { wake(); return; }
   if (document.body.classList.contains('playing')) { audio.pause(); return; }
   if (!state.current) return;
-  if (state.live) tuneIn(); else resumePersonal();
+  if (liveActive()) tuneIn(); else resumePersonal();
 }
 function stepTrack(dir) {
   const s = state.current;
@@ -743,7 +874,7 @@ function loop() {
     if (!t) return;
     cur = audio.currentTime || 0;
     dur = t.dur;
-  } else if (state.live) {
+  } else if (liveActive()) {
     const loc = locate(s, estServerNow());
     if (loc.index !== state.index && !state.switching) {
       state.index = loc.index;
@@ -1087,7 +1218,7 @@ function wake() {
   asleep = false;
   hideSleepOverlay();
   audio.volume = preSleepVol; // in case we were woken mid-fade
-  if (state.current) { if (state.live) tuneIn(); else resumePersonal(); }
+  if (state.current) { if (liveActive()) tuneIn(); else resumePersonal(); }
 }
 function armTimer(ms) {
   sleepDeadline = Date.now() + ms;
@@ -1149,6 +1280,7 @@ window.addEventListener('appinstalled', () => { installBtn.hidden = true; instal
 const IC_GRIP = '<svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor" aria-hidden="true"><circle cx="9" cy="6" r="1.4"/><circle cx="15" cy="6" r="1.4"/><circle cx="9" cy="12" r="1.4"/><circle cx="15" cy="12" r="1.4"/><circle cx="9" cy="18" r="1.4"/><circle cx="15" cy="18" r="1.4"/></svg>';
 const IC_EYE = '<svg class="ic-eye" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 12S6 5.8 12 5.8 21.5 12 21.5 12 18 18.2 12 18.2 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.6"/></svg>'
   + '<svg class="ic-eye-off" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 12S6 5.8 12 5.8 21.5 12 21.5 12 18 18.2 12 18.2 2.5 12 2.5 12z"/><line x1="4.5" y1="4.5" x2="19.5" y2="19.5"/></svg>';
+const IC_STAR = '<svg class="ic-star" viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.4l2.75 5.75 6.15.72-4.6 4.28 1.24 6.1L12 17.1l-5.54 3.15 1.24-6.1-4.6-4.28 6.15-.72z"/></svg>';
 const EDIT_HINT = 'Drag to reorder · the eye hides a track from your rotation';
 
 function paintPlCount() {
@@ -1163,22 +1295,26 @@ function renderPlPanel() {
   plStationEl.textContent = s.name;
   paintPlCount();
   const hid = new Set(cfgFor(s.id).h || []);
+  const mine = s.virtual ? null : myTidSet(); // null = "this whole list IS My Station"
   plList.replaceChildren();
   orderedTracks(s).forEach((t, i) => {
+    const isMine = s.virtual || mine.has(t.tid);
     const li = document.createElement('li');
-    li.className = 'pl-row' + (hid.has(t.tid) ? ' off' : '');
+    li.className = 'pl-row' + (hid.has(t.tid) ? ' off' : '') + (isMine ? ' mine' : '');
     li.dataset.tid = t.tid;
     li.innerHTML = '<span class="pl-handle" aria-hidden="true">' + IC_GRIP + '</span>'
       + '<span class="pl-num">' + (i + 1) + '</span>'
       + '<span class="pl-eq" aria-hidden="true"><i></i><i></i><i></i></span>'
       + '<div class="pl-meta"><span class="pl-t"></span><span class="pl-a"></span></div>'
       + '<span class="pl-dur">' + fmt(t.dur) + '</span>'
+      + '<button class="pl-star" type="button" aria-label="' + (isMine ? 'Remove from My Station' : 'Add to My Station') + '" title="' + (isMine ? 'Remove from My Station' : 'Add to My Station') + '">' + IC_STAR + '</button>'
       + '<button class="pl-eye" type="button" aria-label="Hide / show track">' + IC_EYE + '</button>';
     li.querySelector('.pl-t').textContent = t.title || '—';
     li.querySelector('.pl-a').textContent = t.artist || '';
     plList.appendChild(li);
   });
   updatePlActive();
+  renderMyStationHead(s);
 }
 function updatePlActive() {
   if (plPanel.hidden) return;
@@ -1238,6 +1374,21 @@ plList.addEventListener('click', (e) => {
     updateQueue();
     return;
   }
+  if (e.target.closest('.pl-star')) {
+    const wasVirtual = s.virtual;
+    const added = toggleMyTrack(row.dataset.tid);
+    if (wasVirtual) {
+      // Removing a track from My Station's own list drops the row entirely
+      // (unlike hide) — and may even redirect away if it was the last one.
+      if (!plPanel.hidden) renderPlPanel();
+    } else {
+      row.classList.toggle('mine', added);
+      row.querySelector('.pl-star').title = added ? 'Remove from My Station' : 'Add to My Station';
+    }
+    updateQueue();
+    plFlash(added ? 'Added to My Station ★' : 'Removed from My Station');
+    return;
+  }
   if (state.editMode) return; // in edit mode rows are for arranging, not playing
   const t = s.byTid.get(row.dataset.tid);
   if (!t) return;
@@ -1286,9 +1437,19 @@ plList.addEventListener('pointercancel', endDrag);
 function buildShareUrl() {
   const s = state.current;
   const c = cfgFor(s.id);
-  const payload = { v: 1, s: s.id };
-  if (c.o) payload.o = c.o;
-  if (c.h) payload.h = c.h;
+  let payload;
+  if (s.virtual) {
+    // My Station carries no real folder to reference — the link IS the station:
+    // its name, color and full member list, resolved by tid on the other end.
+    const my = loadMy();
+    payload = { v: 1, s: MY_ID, my: 1, name: my.name, color: my.color, color2: my.color2, tids: my.tids || [] };
+    if (c.o) payload.o = c.o;
+    if (c.h) payload.h = c.h;
+  } else {
+    payload = { v: 1, s: s.id };
+    if (c.o) payload.o = c.o;
+    if (c.h) payload.h = c.h;
+  }
   if (c.sh) payload.sh = 1;
   const b64 = btoa(unescape(encodeURIComponent(JSON.stringify(payload))))
     .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
@@ -1318,8 +1479,6 @@ function importFromHash() {
   try {
     payload = JSON.parse(decodeURIComponent(escape(atob(m[1].replace(/-/g, '+').replace(/_/g, '/')))));
   } catch { return null; }
-  const s = state.stations.find((x) => x.id === payload.s);
-  if (!s) return null;
   const clean = (a) => (Array.isArray(a) ? a.filter((x) => typeof x === 'string' && x.length <= 16).slice(0, 1000) : null);
   const c = {};
   const o = clean(payload.o);
@@ -1327,6 +1486,21 @@ function importFromHash() {
   if (o && o.length) c.o = o;
   if (h && h.length) c.h = h;
   if (payload.sh) c.sh = 1;
+  if (payload.my) {
+    // A shared My Station: recreate it locally from the tids it names (any
+    // that no longer resolve on this manifest are silently dropped).
+    const tids = clean(payload.tids) || [];
+    const resolved = tids.filter((tid) => state.allTracksByTid.has(tid));
+    if (!resolved.length) return null;
+    const hex = (v) => (typeof v === 'string' && /^#[0-9a-fA-F]{3,8}$/.test(v) ? v : undefined);
+    saveMy({ name: typeof payload.name === 'string' ? payload.name.slice(0, 60) : undefined, color: hex(payload.color), color2: hex(payload.color2), tids: resolved });
+    refreshMyStation();
+    saveCfg(MY_ID, c);
+    history.replaceState(null, '', location.pathname + location.search);
+    return state.stations.find((x) => x.virtual) || null;
+  }
+  const s = state.stations.find((x) => x.id === payload.s);
+  if (!s) return null;
   saveCfg(s.id, c);
   history.replaceState(null, '', location.pathname + location.search);
   return s;
@@ -1369,7 +1543,7 @@ shufBtn.addEventListener('click', () => {
 // Persist the personal position so a return visit resumes where you left off.
 let lastPosSave = 0;
 audio.addEventListener('timeupdate', () => {
-  if (state.live) return;
+  if (liveActive()) return;
   const now = Date.now();
   if (now - lastPosSave > 5000) { lastPosSave = now; savePos(); }
 });
@@ -1377,7 +1551,7 @@ window.addEventListener('pagehide', savePos);
 
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') { closeSuggest(); closeEmbed(); if (!plPanel.hidden) closePl(); return; }
-  if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA')) return;
+  if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.isContentEditable)) return;
   if (!suggestModal.hidden || !embedModal.hidden) return; // don't switch stations behind a dialog
   if (e.key === 'ArrowLeft') goToStation(state.stationIndex - 1, -1);
   else if (e.key === 'ArrowRight') goToStation(state.stationIndex + 1, 1);
@@ -1389,7 +1563,7 @@ document.addEventListener('keydown', (e) => {
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible') pingListeners();
   if (document.visibilityState !== 'visible' || !document.body.classList.contains('playing')) return;
-  if (!state.live) return; // personal playback has no schedule to drift from
+  if (!liveActive()) return; // personal playback has no schedule to drift from
   const s = state.current;
   if (!s) return;
   // Audio keeps playing in a background tab, so it usually stays in sync on its
@@ -1437,11 +1611,13 @@ async function init() {
     s.tracks.forEach((t) => { t.tid = tidOf(t.path); });
     s.byTid = new Map(s.tracks.map((t) => [t.tid, t]));
   });
+  // Global lookup so My Station can pull tracks from any real station.
+  state.allTracksByTid = new Map();
+  state.stations.forEach((s) => { for (const [tid, t] of s.byTid) state.allTracksByTid.set(tid, t); });
+  refreshMyStation(); // pick up a previously-built My Station, if any
   if (localStorage.getItem(MODE_KEY) === 'personal') state.live = false;
-  updateLiveUI();
   sizeViz();
   state.stations.forEach((s) => { if (s.logo) { const img = new Image(); img.src = s.logo; } });
-  buildDots();
   initGL();
   const imported = importFromHash();
   const urlId = new URLSearchParams(location.search).get('station');
