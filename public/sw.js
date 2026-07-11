@@ -1,7 +1,7 @@
 // App-shell service worker. NETWORK-FIRST: when online you always get the freshly
 // deployed files (no hard-refresh needed); the cache is only an offline fallback.
 // Audio, the live manifest, and the API always bypass the SW entirely.
-const CACHE = 'forza-radio-v2';
+const CACHE = 'forza-radio-v3';
 const SHELL = [
   '/', '/index.html', '/styles.css', '/app.js', '/config.js',
   '/icon.svg', '/manifest.webmanifest',

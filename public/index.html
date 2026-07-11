@@ -83,10 +83,10 @@
           <button id="sleepOff" class="sleep-opt sleep-off" data-off type="button" role="menuitem" hidden>Turn off</button>
         </div>
       </div>
-      <div class="live">
+      <button id="liveBtn" class="live" type="button" title="Live broadcast">
         <span id="vu" class="vu" aria-hidden="true"><i></i><i></i><i></i></span>
-        LIVE
-      </div>
+        <span id="liveLabel">LIVE</span>
+      </button>
     </div>
   </header>
 
@@ -120,12 +120,45 @@
         </div>
       </div>
 
-      <div class="progress" aria-hidden="true">
+      <div id="progress" class="progress" role="slider" aria-label="Seek" tabindex="-1">
         <span id="progressFill" class="progress-fill"></span>
       </div>
       <div class="times">
         <span id="timeNow">0:00</span>
         <span id="timeDur">0:00</span>
+      </div>
+
+      <div class="transport">
+        <button id="shufBtn" class="t-btn t-side" aria-label="Shuffle" title="Shuffle">
+          <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M3 7h4.5L17 17h4" /><path d="M3 17h4.5L17 7h4" />
+            <path d="M18.5 4.5L21 7l-2.5 2.5" /><path d="M18.5 14.5L21 17l-2.5 2.5" />
+          </svg>
+        </button>
+        <div class="t-main">
+          <button id="prevTrackBtn" class="t-btn t-step" aria-label="Previous track" title="Previous track">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+              <line x1="6" y1="6" x2="6" y2="18" /><path d="M18 6.5v11L9.5 12z" stroke="none" />
+            </svg>
+          </button>
+          <button id="playBtn" class="t-btn t-play" aria-label="Play / pause" title="Play / pause">
+            <svg class="t-ic-play" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path d="M8 5.5v13l11-6.5z" fill="currentColor" /></svg>
+            <svg class="t-ic-pause" viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" aria-hidden="true">
+              <line x1="9" y1="6" x2="9" y2="18" /><line x1="15" y1="6" x2="15" y2="18" />
+            </svg>
+          </button>
+          <button id="nextTrackBtn" class="t-btn t-step" aria-label="Next track" title="Next track">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+              <line x1="18" y1="6" x2="18" y2="18" /><path d="M6 6.5v11l8.5-5.5z" stroke="none" />
+            </svg>
+          </button>
+        </div>
+        <button id="listBtn" class="t-btn t-side" aria-label="Tracklist" title="Tracklist">
+          <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="4" y1="6" x2="20" y2="6" /><line x1="4" y1="12" x2="20" y2="12" /><line x1="4" y1="18" x2="12" y2="18" />
+            <path d="M16.5 15.5l4 2.4-4 2.4z" fill="currentColor" stroke="none" />
+          </svg>
+        </button>
       </div>
 
       <div class="player-volume">
@@ -151,6 +184,34 @@
       <span id="lcFlags" class="lc-flags" aria-hidden="true"></span>
     </div>
   </main>
+
+  <aside id="plPanel" class="pl-panel glass" hidden aria-label="Tracklist">
+    <div class="pl-head">
+      <div class="pl-title">
+        <b id="plStation">Tracklist</b>
+        <span id="plCount" class="pl-count"></span>
+      </div>
+      <div class="pl-actions">
+        <button id="plShare" class="pl-act" type="button" title="Share this station setup" aria-label="Share">
+          <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="6" cy="12" r="2.6" /><circle cx="18" cy="5.5" r="2.6" /><circle cx="18" cy="18.5" r="2.6" />
+            <line x1="8.3" y1="10.8" x2="15.7" y2="6.7" /><line x1="8.3" y1="13.2" x2="15.7" y2="17.3" />
+          </svg>
+        </button>
+        <button id="plEdit" class="pl-act" type="button" title="Edit tracklist" aria-label="Edit tracklist">
+          <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M16.3 3.9l3.8 3.8L7.5 20.3l-4.9 1.1 1.1-4.9z" />
+          </svg>
+        </button>
+        <button id="plClose" class="pl-act" type="button" title="Close" aria-label="Close">×</button>
+      </div>
+    </div>
+    <div class="pl-sub">
+      <span id="plSubText"></span>
+      <button id="plReset" class="pl-reset" type="button" hidden>Reset station</button>
+    </div>
+    <ul id="plList" class="pl-list"></ul>
+  </aside>
 
   <footer class="credit">
     The first &amp; only Forza Horizon online radio — for Horizon 5 &amp; 6 fans. A non-commercial project, made out of love for music &amp; games.

@@ -28,6 +28,23 @@ const vctx = viz.getContext('2d');
 const vuBars = [...$('vu').querySelectorAll('i')];
 const qNext = $('qNext');
 const qRecent = $('qRecent');
+const liveBtn = $('liveBtn');
+const liveLabel = $('liveLabel');
+const progressEl = $('progress');
+const shufBtn = $('shufBtn');
+const playBtn = $('playBtn');
+const prevTrackBtn = $('prevTrackBtn');
+const nextTrackBtn = $('nextTrackBtn');
+const listBtn = $('listBtn');
+const plPanel = $('plPanel');
+const plStationEl = $('plStation');
+const plCount = $('plCount');
+const plShare = $('plShare');
+const plEditBtn = $('plEdit');
+const plClose = $('plClose');
+const plSubText = $('plSubText');
+const plReset = $('plReset');
+const plList = $('plList');
 
 const AUDIO_BASE = ((window.RADIO_CONFIG && window.RADIO_CONFIG.audioBase) || '/audio').replace(/\/$/, '');
 const SAME_ORIGIN = AUDIO_BASE === '/audio' || AUDIO_BASE.startsWith(location.origin);
@@ -54,6 +71,10 @@ const state = {
   current: null,
   stationIndex: 0,
   index: -1,
+  live: true,        // true = synced broadcast; false = personal player mode
+  loadedIndex: -1,   // which s.tracks index the <audio> element actually has loaded
+  pendingOffset: 0,  // where to start when personal playback resumes (not loaded yet)
+  editMode: false,
   switching: false,
   lastVol: 0.8,
   userVol: 0.8,
@@ -66,6 +87,86 @@ const estServerNow = () => Date.now() + state.clockOffset;
 const mod = (n, m) => ((n % m) + m) % m;
 const srcFor = (t) => AUDIO_BASE + '/' + t.path;
 const label = (t) => (t && t.artist ? t.artist + ' — ' : '') + (t ? t.title : '');
+
+// ----- player mode + per-station config (order / hidden / shuffle) -----
+// No accounts: localStorage is the working store, and any station setup can be
+// exported as a share-URL (#m=...) that restores it on any device. A track is
+// addressed by a stable short id (hash of its file path), so configs survive
+// manifest rebuilds — new tracks simply append after the custom order.
+const CFG_KEY = 'forza:cfg', POS_KEY = 'forza:pos', MODE_KEY = 'forza:mode';
+function loadStore(key) {
+  try { return JSON.parse(localStorage.getItem(key)) || {}; } catch { return {}; }
+}
+const cfgAll = loadStore(CFG_KEY);
+const posAll = loadStore(POS_KEY);
+const cfgFor = (id) => cfgAll[id] || {};
+function saveCfg(id, c) {
+  const empty = (!c.o || !c.o.length) && (!c.h || !c.h.length) && !c.sh;
+  if (empty) delete cfgAll[id]; else cfgAll[id] = c;
+  try { localStorage.setItem(CFG_KEY, JSON.stringify(cfgAll)); } catch { /* quota / private mode */ }
+  const s = state.stations.find((x) => x.id === id);
+  if (s) s._pl = null; // invalidate the derived playlist
+}
+function tidOf(path) {
+  let h = 0x811c9dc5; // FNV-1a
+  for (let i = 0; i < path.length; i++) { h ^= path.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; }
+  return h.toString(36);
+}
+// Full tracklist in the user's order (hidden tracks still present, for the editor).
+function orderedTracks(s) {
+  const c = cfgFor(s.id);
+  if (!c.o || !c.o.length) return s.tracks;
+  const inOrder = new Set(c.o);
+  return c.o.map((tid) => s.byTid.get(tid)).filter(Boolean)
+    .concat(s.tracks.filter((t) => !inOrder.has(t.tid)));
+}
+// What personal playback actually cycles through: ordered minus hidden.
+function playlistFor(s) {
+  if (s._pl) return s._pl;
+  const hid = new Set(cfgFor(s.id).h || []);
+  let pl = orderedTracks(s).filter((t) => !hid.has(t.tid));
+  if (!pl.length) pl = orderedTracks(s); // everything hidden — ignore the filter
+  return (s._pl = pl);
+}
+function savePos() {
+  if (state.live) return;
+  const s = state.current;
+  const t = s && s.tracks[state.index];
+  if (!t) return;
+  const at = state.loadedIndex === state.index ? (audio.currentTime || 0) : (state.pendingOffset || 0);
+  posAll[s.id] = { tid: t.tid, t: Math.floor(at) };
+  try { localStorage.setItem(POS_KEY, JSON.stringify(posAll)); } catch { /* ignore */ }
+}
+// Where to drop into a station: live — the broadcast position; personal — where
+// the user left off in it (or the top of their playlist).
+function entryPoint(s) {
+  if (state.live) return locate(s, estServerNow());
+  const p = posAll[s.id];
+  const saved = p && s.byTid.get(p.tid);
+  const t = saved || playlistFor(s)[0];
+  return { index: s.tracks.indexOf(t), offset: saved ? Math.max(0, Math.min(p.t || 0, t.dur - 1)) : 0 };
+}
+function updateLiveUI() {
+  liveLabel.textContent = state.live ? 'LIVE' : 'GO LIVE';
+  liveBtn.title = state.live ? 'Live broadcast' : 'Return to the live broadcast';
+  document.body.classList.toggle('personal', !state.live);
+}
+function goPersonal() {
+  if (!state.live) return;
+  state.live = false;
+  try { localStorage.setItem(MODE_KEY, 'personal'); } catch { /* ignore */ }
+  updateLiveUI();
+  updateQueue();
+}
+function goLive() {
+  if (!state.live) {
+    state.live = true;
+    try { localStorage.setItem(MODE_KEY, 'live'); } catch { /* ignore */ }
+    updateLiveUI();
+    updateQueue();
+  }
+  tuneIn();
+}
 
 function fmt(sec) {
   sec = Math.max(0, Math.floor(sec || 0));
@@ -133,12 +234,27 @@ function renderItem(item, skipBump) {
   trackArtist.textContent = item.artist || '';
   updateMediaSession(item);
   updateQueue();
+  updatePlActive();
   if (!skipBump) { track.classList.remove('bump'); void track.offsetWidth; track.classList.add('bump'); }
 }
 // Upcoming track + the couple that just played (the schedule is a fixed loop).
 function updateQueue() {
   const s = state.current;
   if (!s || !s.tracks.length) return;
+  if (!state.live) {
+    // Personal mode: neighbours come from the user's playlist, not the schedule.
+    const pl = playlistFor(s);
+    const pos = Math.max(0, pl.indexOf(s.tracks[state.index]));
+    qNext.textContent = cfgFor(s.id).sh ? '· shuffle ·' : label(pl[mod(pos + 1, pl.length)]);
+    qRecent.replaceChildren();
+    for (let k = 1; k <= 2; k++) {
+      const row = document.createElement('div');
+      row.className = 'q-row';
+      row.textContent = label(pl[mod(pos - k, pl.length)]);
+      qRecent.appendChild(row);
+    }
+    return;
+  }
   const n = s.tracks.length, i = state.index;
   qNext.textContent = label(s.tracks[(i + 1) % n]);
   qRecent.replaceChildren();
@@ -200,10 +316,10 @@ function setupMediaSession() {
   if (!('mediaSession' in navigator)) return;
   const ms = navigator.mediaSession;
   const set = (a, fn) => { try { ms.setActionHandler(a, fn); } catch {} };
-  set('play', () => { if (asleep) wake(); else if (state.current) tuneIn(); });
+  set('play', togglePlay);
   set('pause', () => audio.pause());
-  set('nexttrack', () => goToStation(state.stationIndex + 1, 1));
-  set('previoustrack', () => goToStation(state.stationIndex - 1, -1));
+  set('nexttrack', () => stepTrack(1));
+  set('previoustrack', () => stepTrack(-1));
 }
 
 function playTuneSfx() {
@@ -223,9 +339,12 @@ function prepStation(s) {
   applyTheme(s);
   renderStationHeader(s);
   swapEmblem();
-  const { index } = locate(s, estServerNow());
+  const { index, offset } = entryPoint(s);
   state.index = index;
+  state.loadedIndex = -1;
+  state.pendingOffset = offset;
   renderItem(s.tracks[index], true);
+  paintShuffle();
 }
 
 // Switch station with a coordinated transition: colours morph, emblem spins,
@@ -237,6 +356,7 @@ function goToStation(targetIdx, dir) {
   const target = state.stations[idx];
   if (!target || (state.current && target.id === state.current.id)) return;
   state.switching = true;
+  savePos(); // remember where we were in the station we're leaving (personal mode)
   playTuneSfx();
   const wasPlaying = document.body.classList.contains('playing');
 
@@ -252,9 +372,13 @@ function goToStation(targetIdx, dir) {
     syncStationUrl(target.id);
     localStorage.setItem('forza:station', target.id);
     renderStationHeader(target);
-    const loc = locate(target, estServerNow());
+    const loc = entryPoint(target);
     state.index = loc.index;
+    state.loadedIndex = -1;
+    state.pendingOffset = loc.offset;
     renderItem(target.tracks[loc.index], true);
+    paintShuffle();
+    if (!plPanel.hidden) renderPlPanel();
 
     np.classList.remove('leave-left', 'leave-right');
     np.classList.add(dir > 0 ? 'enter-right' : 'enter-left');
@@ -263,7 +387,7 @@ function goToStation(targetIdx, dir) {
       state.switching = false;
     }));
 
-    if (wasPlaying) tuneIn();
+    if (wasPlaying) { if (state.live) tuneIn(); else playTrack(loc.index, loc.offset); }
   }, 200);
 }
 
@@ -325,6 +449,8 @@ function playTrack(index, offset) {
   const t = s && s.tracks[index];
   if (!t) return;
   state.index = index;
+  state.loadedIndex = index;
+  state.pendingOffset = 0;
   renderItem(t);
   audio.src = srcFor(t);
   const onMeta = () => {
@@ -344,6 +470,7 @@ function onEnded() {
   if (sleepMode === 'eot') { goToSleep(); return; } // end-of-track sleep (unknown-duration path)
   const s = state.current;
   if (!s) return;
+  if (!state.live) { stepTrack(1); return; } // personal mode: advance the user's playlist
   let { index, offset } = locate(s, estServerNow());
   if (index === state.index) { index = (state.index + 1) % s.tracks.length; offset = 0; }
   playTrack(index, offset);
@@ -359,9 +486,87 @@ function onError() {
   // Paced retry: an immediate retry loop hammers the CDN with dozens of
   // requests per second when the network is down.
   setTimeout(() => {
-    if (state.current === s) playTrack((state.index + 1) % s.tracks.length, 0);
+    if (state.current !== s) return;
+    if (state.live) playTrack((state.index + 1) % s.tracks.length, 0);
+    else stepTrack(1);
   }, 1000);
 }
+
+// ----- personal transport (play/pause, prev/next, seek) -----
+function resumePersonal() {
+  const s = state.current;
+  if (!s) return;
+  if (state.loadedIndex === state.index && audio.src) {
+    ensureGraph();
+    const p = audio.play();
+    if (p && p.catch) p.catch(() => { /* blocked until a user gesture */ });
+  } else {
+    playTrack(state.index, state.pendingOffset || 0);
+  }
+}
+function togglePlay() {
+  if (asleep) { wake(); return; }
+  if (document.body.classList.contains('playing')) { audio.pause(); return; }
+  if (!state.current) return;
+  if (state.live) tuneIn(); else resumePersonal();
+}
+function stepTrack(dir) {
+  const s = state.current;
+  if (!s) return;
+  goPersonal();
+  // Standard player behaviour: "prev" a few seconds into a track restarts it.
+  if (dir < 0 && state.loadedIndex === state.index && (audio.currentTime || 0) > 3) {
+    try { audio.currentTime = 0; return; } catch { /* fall through to the jump */ }
+  }
+  const pl = playlistFor(s);
+  const cur = s.tracks[state.index];
+  let next;
+  if (cfgFor(s.id).sh && pl.length > 1) {
+    do { next = pl[Math.floor(Math.random() * pl.length)]; } while (next === cur);
+  } else {
+    const pos = pl.indexOf(cur);
+    next = pl[mod((pos < 0 && dir < 0 ? 0 : pos) + dir, pl.length)];
+  }
+  playTrack(s.tracks.indexOf(next), 0);
+}
+function paintShuffle() {
+  shufBtn.classList.toggle('on', !!(state.current && cfgFor(state.current.id).sh));
+}
+// Seek: scrubbing takes you off-air (a synced broadcast can't be rewound).
+let seeking = false;
+function seekAt(clientX) {
+  const s = state.current;
+  const t = s && s.tracks[state.index];
+  if (!t) return;
+  const r = progressEl.getBoundingClientRect();
+  const frac = Math.max(0, Math.min(1, (clientX - r.left) / r.width));
+  goPersonal();
+  const target = frac * t.dur;
+  if (state.loadedIndex === state.index && audio.readyState > 0) {
+    try { audio.currentTime = target; } catch { state.pendingOffset = target; }
+  } else {
+    state.pendingOffset = target; // committed on pointerup
+  }
+}
+progressEl.addEventListener('pointerdown', (e) => {
+  if (asleep) return;
+  seeking = true;
+  try { progressEl.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+  seekAt(e.clientX);
+  e.preventDefault();
+});
+progressEl.addEventListener('pointermove', (e) => { if (seeking) seekAt(e.clientX); });
+function endSeek() {
+  if (!seeking) return;
+  seeking = false;
+  // Track wasn't loaded (we were stopped, or came off live) — start it there now.
+  if (state.loadedIndex !== state.index || !(audio.readyState > 0)) {
+    playTrack(state.index, state.pendingOffset || 0);
+  }
+  savePos();
+}
+progressEl.addEventListener('pointerup', endSeek);
+progressEl.addEventListener('pointercancel', endSeek);
 
 // ----- visualizer -----
 let vizW = 0, vizH = 0, dpr = 1;
@@ -538,7 +743,7 @@ function loop() {
     if (!t) return;
     cur = audio.currentTime || 0;
     dur = t.dur;
-  } else {
+  } else if (state.live) {
     const loc = locate(s, estServerNow());
     if (loc.index !== state.index && !state.switching) {
       state.index = loc.index;
@@ -546,6 +751,12 @@ function loop() {
     }
     cur = loc.offset;
     dur = s.tracks[loc.index].dur;
+  } else {
+    // Personal mode, paused: the position is wherever the user left it.
+    const t = s.tracks[state.index];
+    if (!t) return;
+    cur = state.loadedIndex === state.index ? (audio.currentTime || 0) : (state.pendingOffset || 0);
+    dur = t.dur;
   }
   // Quantize/diff DOM writes — identical values every frame still cost style recalc.
   progressFill.style.width = (Math.round(Math.max(0, Math.min(100, (cur / dur) * 100)) * 10) / 10) + '%';
@@ -876,7 +1087,7 @@ function wake() {
   asleep = false;
   hideSleepOverlay();
   audio.volume = preSleepVol; // in case we were woken mid-fade
-  if (state.current) tuneIn(); // rejoin the live broadcast
+  if (state.current) { if (state.live) tuneIn(); else resumePersonal(); }
 }
 function armTimer(ms) {
   sleepDeadline = Date.now() + ms;
@@ -934,6 +1145,193 @@ installBtn.addEventListener('click', async () => {
 });
 window.addEventListener('appinstalled', () => { installBtn.hidden = true; installSep.hidden = true; });
 
+// ----- tracklist panel: view, pick, reorder (drag), hide, reset, share -----
+const IC_GRIP = '<svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor" aria-hidden="true"><circle cx="9" cy="6" r="1.4"/><circle cx="15" cy="6" r="1.4"/><circle cx="9" cy="12" r="1.4"/><circle cx="15" cy="12" r="1.4"/><circle cx="9" cy="18" r="1.4"/><circle cx="15" cy="18" r="1.4"/></svg>';
+const IC_EYE = '<svg class="ic-eye" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 12S6 5.8 12 5.8 21.5 12 21.5 12 18 18.2 12 18.2 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.6"/></svg>'
+  + '<svg class="ic-eye-off" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 12S6 5.8 12 5.8 21.5 12 21.5 12 18 18.2 12 18.2 2.5 12 2.5 12z"/><line x1="4.5" y1="4.5" x2="19.5" y2="19.5"/></svg>';
+const EDIT_HINT = 'Drag to reorder · the eye hides a track from your rotation';
+
+function paintPlCount() {
+  const s = state.current;
+  if (!s) return;
+  const hidden = (cfgFor(s.id).h || []).length;
+  plCount.textContent = s.tracks.length + ' tracks' + (hidden ? ' · ' + hidden + ' hidden' : '');
+}
+function renderPlPanel() {
+  const s = state.current;
+  if (!s) return;
+  plStationEl.textContent = s.name;
+  paintPlCount();
+  const hid = new Set(cfgFor(s.id).h || []);
+  plList.replaceChildren();
+  orderedTracks(s).forEach((t, i) => {
+    const li = document.createElement('li');
+    li.className = 'pl-row' + (hid.has(t.tid) ? ' off' : '');
+    li.dataset.tid = t.tid;
+    li.innerHTML = '<span class="pl-handle" aria-hidden="true">' + IC_GRIP + '</span>'
+      + '<span class="pl-num">' + (i + 1) + '</span>'
+      + '<span class="pl-eq" aria-hidden="true"><i></i><i></i><i></i></span>'
+      + '<div class="pl-meta"><span class="pl-t"></span><span class="pl-a"></span></div>'
+      + '<span class="pl-dur">' + fmt(t.dur) + '</span>'
+      + '<button class="pl-eye" type="button" aria-label="Hide / show track">' + IC_EYE + '</button>';
+    li.querySelector('.pl-t').textContent = t.title || '—';
+    li.querySelector('.pl-a').textContent = t.artist || '';
+    plList.appendChild(li);
+  });
+  updatePlActive();
+}
+function updatePlActive() {
+  if (plPanel.hidden) return;
+  const s = state.current;
+  const t = s && s.tracks[state.index];
+  const cur = t ? t.tid : '';
+  for (const row of plList.children) row.classList.toggle('active', row.dataset.tid === cur);
+}
+function openPl() {
+  plPanel.hidden = false;
+  renderPlPanel();
+  listBtn.classList.add('on');
+  void plPanel.offsetWidth; // flush styles so the slide-in transition actually runs
+  plPanel.classList.add('open');
+  const act = plList.querySelector('.active');
+  if (act) act.scrollIntoView({ block: 'center' });
+}
+function closePl() {
+  plPanel.classList.remove('open');
+  listBtn.classList.remove('on');
+  setEdit(false);
+  setTimeout(() => { if (!plPanel.classList.contains('open')) plPanel.hidden = true; }, 330);
+}
+listBtn.addEventListener('click', () => { plPanel.hidden ? openPl() : closePl(); });
+plClose.addEventListener('click', closePl);
+
+function setEdit(on) {
+  state.editMode = on;
+  plPanel.classList.toggle('edit', on);
+  plEditBtn.classList.toggle('on', on);
+  plReset.hidden = !on;
+  plSubText.textContent = on ? EDIT_HINT : '';
+}
+plEditBtn.addEventListener('click', () => setEdit(!state.editMode));
+plReset.addEventListener('click', () => {
+  const s = state.current;
+  if (!s) return;
+  saveCfg(s.id, {});
+  paintShuffle();
+  renderPlPanel();
+  updateQueue();
+});
+
+plList.addEventListener('click', (e) => {
+  const row = e.target.closest('.pl-row');
+  const s = state.current;
+  if (!row || !s) return;
+  if (e.target.closest('.pl-eye')) {
+    const c = { ...cfgFor(s.id) };
+    const h = new Set(c.h || []);
+    h.has(row.dataset.tid) ? h.delete(row.dataset.tid) : h.add(row.dataset.tid);
+    c.h = [...h];
+    if (!c.h.length) delete c.h;
+    saveCfg(s.id, c);
+    row.classList.toggle('off');
+    paintPlCount();
+    updateQueue();
+    return;
+  }
+  if (state.editMode) return; // in edit mode rows are for arranging, not playing
+  const t = s.byTid.get(row.dataset.tid);
+  if (!t) return;
+  goPersonal();
+  playTrack(s.tracks.indexOf(t), 0);
+});
+
+// Reordering: pointer-based drag on the ≡ handle (HTML5 DnD is useless on touch).
+let dragRow = null;
+plList.addEventListener('pointerdown', (e) => {
+  if (!state.editMode || !e.target.closest('.pl-handle')) return;
+  dragRow = e.target.closest('.pl-row');
+  dragRow.classList.add('dragging');
+  try { plList.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+  e.preventDefault();
+});
+plList.addEventListener('pointermove', (e) => {
+  if (!dragRow) return;
+  const r = plList.getBoundingClientRect();
+  if (e.clientY < r.top + 34) plList.scrollTop -= 7;
+  else if (e.clientY > r.bottom - 34) plList.scrollTop += 7;
+  const el = document.elementFromPoint(e.clientX, e.clientY);
+  const over = el && el.closest('.pl-row');
+  if (!over || over === dragRow) return;
+  const or = over.getBoundingClientRect();
+  if (e.clientY < or.top + or.height / 2) plList.insertBefore(dragRow, over);
+  else plList.insertBefore(dragRow, over.nextSibling);
+});
+function endDrag() {
+  if (!dragRow) return;
+  dragRow.classList.remove('dragging');
+  dragRow = null;
+  const s = state.current;
+  if (!s) return;
+  const c = { ...cfgFor(s.id) };
+  c.o = [...plList.children].map((r) => r.dataset.tid);
+  if (c.o.join() === s.tracks.map((t) => t.tid).join()) delete c.o; // back to default — store nothing
+  saveCfg(s.id, c);
+  renderPlPanel();
+  updateQueue();
+}
+plList.addEventListener('pointerup', endDrag);
+plList.addEventListener('pointercancel', endDrag);
+
+// ----- share / restore a station setup as a URL (#m=..., no backend) -----
+function buildShareUrl() {
+  const s = state.current;
+  const c = cfgFor(s.id);
+  const payload = { v: 1, s: s.id };
+  if (c.o) payload.o = c.o;
+  if (c.h) payload.h = c.h;
+  if (c.sh) payload.sh = 1;
+  const b64 = btoa(unescape(encodeURIComponent(JSON.stringify(payload))))
+    .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  return location.origin + '/#m=' + b64;
+}
+let plFlashTO = 0;
+function plFlash(msg) {
+  clearTimeout(plFlashTO);
+  plSubText.textContent = msg;
+  plFlashTO = setTimeout(() => { plSubText.textContent = state.editMode ? EDIT_HINT : ''; }, 3000);
+}
+plShare.addEventListener('click', async () => {
+  if (!state.current) return;
+  const url = buildShareUrl();
+  try {
+    await navigator.clipboard.writeText(url);
+    plFlash('Link copied — it restores this station setup on any device');
+  } catch {
+    plFlash(url); // clipboard blocked — show the link for manual copying
+  }
+});
+// A share link doubles as a backup: opening it re-imports the station config.
+function importFromHash() {
+  const m = location.hash && location.hash.match(/^#m=([A-Za-z0-9_-]+)$/);
+  if (!m) return null;
+  let payload;
+  try {
+    payload = JSON.parse(decodeURIComponent(escape(atob(m[1].replace(/-/g, '+').replace(/_/g, '/')))));
+  } catch { return null; }
+  const s = state.stations.find((x) => x.id === payload.s);
+  if (!s) return null;
+  const clean = (a) => (Array.isArray(a) ? a.filter((x) => typeof x === 'string' && x.length <= 16).slice(0, 1000) : null);
+  const c = {};
+  const o = clean(payload.o);
+  const h = clean(payload.h);
+  if (o && o.length) c.o = o;
+  if (h && h.length) c.h = h;
+  if (payload.sh) c.sh = 1;
+  saveCfg(s.id, c);
+  history.replaceState(null, '', location.pathname + location.search);
+  return s;
+}
+
 // ----- events -----
 audio.addEventListener('playing', () => {
   document.body.classList.add('playing');
@@ -943,32 +1341,55 @@ audio.addEventListener('playing', () => {
 audio.addEventListener('pause', () => {
   document.body.classList.remove('playing');
   if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'paused';
+  savePos();
 });
 audio.addEventListener('ended', onEnded);
 audio.addEventListener('error', onError);
 
-emblem.addEventListener('click', () => {
-  if (document.body.classList.contains('playing')) audio.pause();
-  else if (state.current) tuneIn();
-});
+emblem.addEventListener('click', togglePlay);
+playBtn.addEventListener('click', togglePlay);
+prevTrackBtn.addEventListener('click', () => stepTrack(-1));
+nextTrackBtn.addEventListener('click', () => stepTrack(1));
 prevBtn.addEventListener('click', () => goToStation(state.stationIndex - 1, -1));
 nextBtn.addEventListener('click', () => goToStation(state.stationIndex + 1, 1));
+liveBtn.addEventListener('click', () => {
+  if (!state.live) goLive();
+  else if (state.current && !document.body.classList.contains('playing')) tuneIn();
+});
+shufBtn.addEventListener('click', () => {
+  const s = state.current;
+  if (!s) return;
+  const c = { ...cfgFor(s.id) };
+  if (c.sh) delete c.sh; else c.sh = 1;
+  saveCfg(s.id, c);
+  paintShuffle();
+  goPersonal();
+  updateQueue();
+});
+// Persist the personal position so a return visit resumes where you left off.
+let lastPosSave = 0;
+audio.addEventListener('timeupdate', () => {
+  if (state.live) return;
+  const now = Date.now();
+  if (now - lastPosSave > 5000) { lastPosSave = now; savePos(); }
+});
+window.addEventListener('pagehide', savePos);
 
 document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape') { closeSuggest(); closeEmbed(); return; }
+  if (e.key === 'Escape') { closeSuggest(); closeEmbed(); if (!plPanel.hidden) closePl(); return; }
   if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA')) return;
   if (!suggestModal.hidden || !embedModal.hidden) return; // don't switch stations behind a dialog
   if (e.key === 'ArrowLeft') goToStation(state.stationIndex - 1, -1);
   else if (e.key === 'ArrowRight') goToStation(state.stationIndex + 1, 1);
   else if (e.key === ' ') {
     e.preventDefault();
-    if (document.body.classList.contains('playing')) audio.pause();
-    else if (state.current) tuneIn();
+    togglePlay();
   }
 });
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible') pingListeners();
   if (document.visibilityState !== 'visible' || !document.body.classList.contains('playing')) return;
+  if (!state.live) return; // personal playback has no schedule to drift from
   const s = state.current;
   if (!s) return;
   // Audio keeps playing in a background tab, so it usually stays in sync on its
@@ -1011,16 +1432,26 @@ async function init() {
     stationTagline.textContent = '';
     return;
   }
+  // Stable per-track ids so user configs survive manifest rebuilds.
+  state.stations.forEach((s) => {
+    s.tracks.forEach((t) => { t.tid = tidOf(t.path); });
+    s.byTid = new Map(s.tracks.map((t) => [t.tid, t]));
+  });
+  if (localStorage.getItem(MODE_KEY) === 'personal') state.live = false;
+  updateLiveUI();
   sizeViz();
   state.stations.forEach((s) => { if (s.logo) { const img = new Image(); img.src = s.logo; } });
   buildDots();
   initGL();
+  const imported = importFromHash();
   const urlId = new URLSearchParams(location.search).get('station');
   const savedId = localStorage.getItem('forza:station');
-  const initial = state.stations.find((s) => s.id === urlId)
+  const initial = imported
+    || state.stations.find((s) => s.id === urlId)
     || state.stations.find((s) => s.id === savedId)
     || state.stations[0];
   prepStation(initial);
+  if (imported) openPl(); // show what the link just set up
   setInterval(syncClock, 30000);
   pingListeners();
 }
