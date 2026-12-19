@@ -3,12 +3,9 @@
 const $ = (id) => document.getElementById(id);
 const audio = $('audio');
 const emblem = $('emblem');
-const emblemGlyph = $('emblemGlyph');
-const emblemLogo = $('emblemLogo');
-const np = $('np');
+const posterTemplate = $('posterTemplate');
+const poster = $('poster');
 const stationName = $('stationName');
-const stationTagline = $('stationTagline');
-const freqEl = $('freq');
 const track = $('track');
 const trackTitle = $('trackTitle');
 const trackArtist = $('trackArtist');
@@ -17,7 +14,7 @@ const timeNow = $('timeNow');
 const timeDur = $('timeDur');
 const prevBtn = $('prevBtn');
 const nextBtn = $('nextBtn');
-const dots = $('dots');
+const stationsEl = $('stations');
 const volSlider = $('volSlider');
 const volBtn = $('volBtn');
 const reactBtn = $('reactBtn');
@@ -26,6 +23,7 @@ const glCanvas = $('gl');
 const viz = $('viz');
 const vctx = viz.getContext('2d');
 const vuBars = [...$('vu').querySelectorAll('i')];
+const queueBtn = $('queueBtn');
 const qNext = $('qNext');
 const qRecent = $('qRecent');
 const liveBtn = $('liveBtn');
@@ -76,7 +74,6 @@ const state = {
   loadedIndex: -1,   // which s.tracks index the <audio> element actually has loaded
   pendingOffset: 0,  // where to start when personal playback resumes (not loaded yet)
   editMode: false,
-  switching: false,
   lastVol: 0.8,
   userVol: 0.8,
   reactOff: false,
@@ -129,12 +126,16 @@ function playlistFor(s) {
   if (!pl.length) pl = orderedTracks(s); // everything hidden — ignore the filter
   return (s._pl = pl);
 }
+function trackPosition() {
+  return state.loadedIndex === state.index && audio.readyState > 0
+    ? audio.currentTime : state.pendingOffset;
+}
 function savePos() {
   if (liveActive()) return;
   const s = state.current;
   const t = s && s.tracks[state.index];
   if (!t) return;
-  const at = state.loadedIndex === state.index ? (audio.currentTime || 0) : (state.pendingOffset || 0);
+  const at = trackPosition();
   posAll[s.id] = { tid: t.tid, t: Math.floor(at) };
   try { localStorage.setItem(POS_KEY, JSON.stringify(posAll)); } catch { /* ignore */ }
 }
@@ -149,7 +150,7 @@ function entryPoint(s) {
 }
 function updateLiveUI() {
   const virtual = !!(state.current && state.current.virtual);
-  liveBtn.hidden = virtual; // My Station has no broadcast — the pill doesn't apply
+  liveBtn.inert = virtual; // My Station has no broadcast — the pill doesn't apply
   liveLabel.textContent = state.live ? 'LIVE' : 'GO LIVE';
   liveBtn.title = state.live ? 'Live broadcast' : 'Return to the live broadcast';
   document.body.classList.toggle('personal', !state.live || virtual);
@@ -215,23 +216,28 @@ function buildMyStation() {
 // crosses 0 <-> 1+ tracks, keeping stationIndex / state.current consistent.
 // Called after every membership/name/color change.
 function refreshMyStation() {
-  const hasTracks = !!(loadMy().tids || []).length;
+  const my = buildMyStation();
   const idx = state.stations.findIndex((s) => s.virtual);
-  const wasCurrent = !!(state.current && state.current.virtual);
-  if (hasTracks) {
-    const my = buildMyStation();
+  const wasCurrent = state.current?.virtual;
+  const previous = wasCurrent && state.current.tracks[state.index];
+  if (my.tracks.length) {
     if (idx >= 0) state.stations[idx] = my; else state.stations.push(my);
-    if (wasCurrent) state.current = my;
   } else if (idx >= 0) {
     state.stations.splice(idx, 1);
   }
-  buildDots();
-  if (state.current) state.stationIndex = state.stations.indexOf(state.current);
-  if (wasCurrent && !hasTracks && state.stations.length) {
-    // The station we were looking at just lost its last track — hop off it.
-    const wasPlaying = document.body.classList.contains('playing');
-    prepStation(state.stations[0]);
-    if (wasPlaying) tuneIn();
+  buildStations();
+  if (!wasCurrent) return;
+
+  // Deleting an earlier entry shifts the index of the playing track.
+  const index = my.tracks.indexOf(previous);
+  if (index >= 0) {
+    state.current = my;
+    if (state.loadedIndex === state.index) state.loadedIndex = index;
+    state.index = index;
+  } else {
+    const wasPlaying = !audio.paused;
+    prepStation(my.tracks.length ? my : state.stations[0]);
+    if (wasPlaying) playTrack(state.index, state.pendingOffset);
   }
 }
 function myTidSet() { return new Set(loadMy().tids || []); }
@@ -270,7 +276,11 @@ function renderMyStationHead(s) {
     b.addEventListener('click', () => {
       setMyColor(c, c2);
       const cur = state.current;
-      if (cur && cur.virtual) { applyTheme(cur); renderMyStationHead(cur); }
+      if (cur?.virtual) {
+        applyTheme(cur);
+        renderPoster(cur, cur.tracks[state.index].stationId);
+        renderMyStationHead(cur);
+      }
     });
     plColorsEl.appendChild(b);
   });
@@ -282,7 +292,7 @@ plStationEl.addEventListener('blur', () => {
   if (cur && cur.virtual) {
     plStationEl.textContent = cur.name;
     renderStationHeader(cur);
-    buildDots();
+    renderPoster(cur, cur.tracks[state.index].stationId);
   }
 });
 plStationEl.addEventListener('keydown', (e) => {
@@ -298,11 +308,6 @@ function hexToRgb(h) {
   if (h.length === 3) h = h.split('').map((c) => c + c).join('');
   const n = parseInt(h, 16);
   return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
-}
-function lerpColor(a, b, t) {
-  if (a[0] !== '#' || b[0] !== '#') return a;
-  const A = hexToRgb(a), B = hexToRgb(b);
-  return `rgb(${Math.round(A[0] + (B[0] - A[0]) * t)},${Math.round(A[1] + (B[1] - A[1]) * t)},${Math.round(A[2] + (B[2] - A[2]) * t)})`;
 }
 
 // ----- clock from the CDN `Date` header (no backend needed) -----
@@ -336,19 +341,47 @@ function applyTheme(s) {
   document.documentElement.style.setProperty('--accent2', s.color2);
   if (gl) setGLColors(s);
 }
-function renderStationHeader(s) {
-  emblemGlyph.textContent = s.glyph;
-  if (s.logo) {
-    emblemLogo.src = s.logo;
-    emblem.classList.add('has-logo');
-    emblem.classList.toggle('logo-light', !!s.logoLight);
-  } else {
-    emblemLogo.removeAttribute('src');
-    emblem.classList.remove('has-logo', 'logo-light');
+// Keep the current cover visible until both images are ready. Each new layer
+// fades over the previous composition, including any fade still in progress.
+let requestedCover;
+async function renderPoster(s, stationId) {
+  const key = JSON.stringify([stationId, s.id, s.glyph, s.color, s.color2]);
+  if (requestedCover?.key === key) return;
+  const request = { key };
+  requestedCover = request;
+  const layer = document.importNode(posterTemplate.content.firstElementChild, true);
+  layer.dataset.station = stationId;
+  layer.style.setProperty('--accent', s.color);
+  layer.style.setProperty('--accent2', s.color2);
+  layer.classList.toggle('personal-art', !!s.virtual);
+  layer.querySelector('.emblem-glyph').textContent = s.glyph;
+  layer.querySelector('.freq').textContent = s.freq ? s.freq.toFixed(1) + ' FM' : '';
+  layer.querySelector('.station-tagline').textContent = s.tagline || 'SYNCED BROADCAST';
+
+  const scenery = layer.querySelector('.scenery');
+  const logo = layer.querySelector('.emblem-logo');
+  scenery.src = '/art/' + encodeURIComponent(stationId) + '.webp';
+  logo.classList.toggle('logo-light', !!s.logoLight);
+  if (s.logo) logo.src = s.logo;
+  await Promise.all([
+    scenery.decode().catch(() => scenery.remove()),
+    s.logo && logo.decode().then(() => layer.classList.add('has-logo'), () => logo.remove()),
+  ]);
+  if (request !== requestedCover) return; // a newer station won the race
+
+  const previous = poster.querySelectorAll('.poster-layer');
+  for (const old of previous) old.setAttribute('aria-hidden', 'true');
+  poster.append(layer);
+  if (previous.length && !state.reactOff) {
+    const fade = layer.animate([{ opacity: 0 }, { opacity: 1 }], {
+      duration: 420, easing: 'ease-in-out',
+    });
+    await fade.finished.catch(() => {});
   }
+  for (const old of previous) old.remove();
+}
+function renderStationHeader(s) {
   stationName.textContent = s.name;
-  stationTagline.textContent = s.tagline || 'SYNCED BROADCAST';
-  freqEl.textContent = s.freq ? s.freq.toFixed(1) + ' FM' : '';
   updateLiveUI();
   updateEmbedAvailability();
 }
@@ -360,65 +393,86 @@ function updateEmbedAvailability() {
   btn.disabled = virtual;
   btn.title = virtual ? "My Station is personal — embed isn't available for it" : '';
 }
-function renderItem(item, skipBump) {
+function fitTrackTitle() {
+  const box = trackTitle.parentElement;
+  box.classList.remove('compact');
+  if (box.scrollHeight > box.clientHeight + 1) box.classList.add('compact');
+}
+function renderItem(item) {
+  // A personal mix keeps its own colours and borrows each track's scenery.
+  renderPoster(state.current, item.stationId);
   trackTitle.textContent = item.title || '—';
   trackArtist.textContent = item.artist || '';
+  track.title = label(item);
+  fitTrackTitle();
   updateMediaSession(item);
   updateQueue();
   updatePlActive();
-  if (!skipBump) { track.classList.remove('bump'); void track.offsetWidth; track.classList.add('bump'); }
+  if (!state.reactOff) {
+    track.classList.remove('bump');
+    void track.offsetWidth;
+    track.classList.add('bump');
+  }
 }
-// Upcoming track + the couple that just played (the schedule is a fixed loop).
+queueBtn.addEventListener('click', () => {
+  const expanded = queueBtn.getAttribute('aria-expanded') === 'true';
+  queueBtn.setAttribute('aria-expanded', String(!expanded));
+});
+
+// Use the schedule on air and the listener's custom order in personal mode.
 function updateQueue() {
   const s = state.current;
   if (!s || !s.tracks.length) return;
-  if (!state.live) {
-    // Personal mode: neighbours come from the user's playlist, not the schedule.
-    const pl = playlistFor(s);
-    const pos = Math.max(0, pl.indexOf(s.tracks[state.index]));
-    qNext.textContent = cfgFor(s.id).sh ? '· shuffle ·' : label(pl[mod(pos + 1, pl.length)]);
-    qRecent.replaceChildren();
-    for (let k = 1; k <= 2; k++) {
-      const row = document.createElement('div');
-      row.className = 'q-row';
-      row.textContent = label(pl[mod(pos - k, pl.length)]);
-      qRecent.appendChild(row);
-    }
-    return;
-  }
-  const n = s.tracks.length, i = state.index;
-  qNext.textContent = label(s.tracks[(i + 1) % n]);
+  const live = liveActive();
+  const tracks = live ? s.tracks : playlistFor(s);
+  const pos = live ? state.index : Math.max(0, tracks.indexOf(s.tracks[state.index]));
+  const neighbour = (step) => label(tracks[mod(pos + step, tracks.length)]);
+  qNext.textContent = !live && cfgFor(s.id).sh ? '· shuffle ·' : neighbour(1);
+  qNext.title = qNext.textContent;
   qRecent.replaceChildren();
-  for (let k = 1; k <= 2; k++) {
+  for (const step of [-1, -2]) {
     const row = document.createElement('div');
     row.className = 'q-row';
-    row.textContent = label(s.tracks[mod(i - k, n)]);
+    row.textContent = neighbour(step);
+    row.title = row.textContent;
     qRecent.appendChild(row);
   }
 }
-function swapEmblem() {
-  emblem.classList.remove('swap'); void emblem.offsetWidth; emblem.classList.add('swap');
-}
-emblem.addEventListener('animationend', (e) => {
-  if (e.animationName === 'spin-emblem') emblem.classList.remove('swap');
-});
-
-function buildDots() {
-  dots.innerHTML = '';
+function buildStations() {
+  stationsEl.replaceChildren();
   state.stations.forEach((s, i) => {
     const b = document.createElement('button');
     b.type = 'button';
+    b.title = s.name;
     b.setAttribute('aria-label', s.name);
-    b.addEventListener('click', () => {
-      if (i !== state.stationIndex) goToStation(i, i > state.stationIndex ? 1 : -1);
-    });
-    dots.appendChild(b);
+    b.style.setProperty('--station-color', s.color);
+    b.textContent = s.glyph;
+    if (s.logo) {
+      const img = new Image();
+      img.alt = '';
+      img.onerror = () => { b.textContent = s.glyph; };
+      img.src = s.logo;
+      if (s.logoLight) img.className = 'logo-light';
+      b.replaceChildren(img);
+    }
+    b.addEventListener('click', () => goToStation(i));
+    stationsEl.appendChild(b);
   });
-  updateDots();
+  updateStations();
 }
-function updateDots() {
-  const ch = dots.children;
-  for (let i = 0; i < ch.length; i++) ch[i].classList.toggle('active', i === state.stationIndex);
+function updateStations() {
+  const buttons = stationsEl.children;
+  for (let i = 0; i < buttons.length; i++) {
+    const active = i === state.stationIndex;
+    buttons[i].setAttribute('aria-pressed', String(active));
+    if (active && stationsEl.scrollWidth > stationsEl.clientWidth) {
+      const button = buttons[i];
+      stationsEl.scrollTo({
+        left: button.offsetLeft - (stationsEl.clientWidth - button.offsetWidth) / 2,
+        behavior: state.reactOff || !state.current ? 'instant' : 'smooth',
+      });
+    }
+  }
 }
 
 // Reflect the current station in the URL so it can be shared/bookmarked.
@@ -456,70 +510,43 @@ function setupMediaSession() {
 function playTuneSfx() {
   try {
     tuneSfx.currentTime = 0;
-    tuneSfx.volume = Math.min(0.6, state.userVol || 0.6);
+    tuneSfx.volume = Math.min(0.6, state.userVol);
     const p = tuneSfx.play();
     if (p && p.catch) p.catch(() => {});
   } catch { /* ignore */ }
 }
 
 function prepStation(s) {
+  cancelScrub();
   state.current = s;
   state.stationIndex = state.stations.indexOf(s);
-  updateDots();
+  updateStations();
   syncStationUrl(s.id);
   applyTheme(s);
   renderStationHeader(s);
-  swapEmblem();
   const { index, offset } = entryPoint(s);
   state.index = index;
   state.loadedIndex = -1;
   state.pendingOffset = offset;
-  renderItem(s.tracks[index], true);
+  renderItem(s.tracks[index]);
+  paintPosition(offset, s.tracks[index].dur);
   paintShuffle();
 }
 
-// Switch station with a coordinated transition: colours morph, emblem spins,
-// the now-playing block slides out then in from the chosen direction.
-function goToStation(targetIdx, dir) {
+function goToStation(targetIdx) {
   const n = state.stations.length;
-  if (!n || state.switching) return;
-  const idx = mod(targetIdx, n);
-  const target = state.stations[idx];
-  if (!target || (state.current && target.id === state.current.id)) return;
-  state.switching = true;
-  savePos(); // remember where we were in the station we're leaving (personal mode)
-  playTuneSfx();
-  const wasPlaying = document.body.classList.contains('playing');
-
-  applyTheme(target);
-  swapEmblem();
-  np.classList.remove('enter-left', 'enter-right');
-  np.classList.add(dir > 0 ? 'leave-left' : 'leave-right');
-
-  setTimeout(() => {
-    state.current = target;
-    state.stationIndex = idx;
-    updateDots();
-    syncStationUrl(target.id);
-    localStorage.setItem('forza:station', target.id);
-    renderStationHeader(target);
-    const loc = entryPoint(target);
-    state.index = loc.index;
-    state.loadedIndex = -1;
-    state.pendingOffset = loc.offset;
-    renderItem(target.tracks[loc.index], true);
-    paintShuffle();
-    if (!plPanel.hidden) renderPlPanel();
-
-    np.classList.remove('leave-left', 'leave-right');
-    np.classList.add(dir > 0 ? 'enter-right' : 'enter-left');
-    requestAnimationFrame(() => requestAnimationFrame(() => {
-      np.classList.remove('enter-left', 'enter-right');
-      state.switching = false;
-    }));
-
-    if (wasPlaying) { if (liveActive()) tuneIn(); else playTrack(loc.index, loc.offset); }
-  }, 200);
+  if (!n || asleep) return;
+  const target = state.stations[mod(targetIdx, n)];
+  if (target === state.current) return;
+  const wasPlaying = !audio.paused;
+  savePos();
+  prepStation(target);
+  if (wasPlaying) {
+    playTuneSfx();
+    playTrack(state.index, state.pendingOffset);
+  }
+  localStorage.setItem('forza:station', target.id);
+  if (!plPanel.inert) renderPlPanel();
 }
 
 // ----- Web Audio graph (visualizer + optional loudness leveling, desktop only) -----
@@ -541,8 +568,9 @@ function ensureGraph() {
     // Separate snappy tap for beat detection: low smoothing + wide dB range so
     // transients (kick/drums) stay visible instead of saturating.
     beatAnalyser = audioCtx.createAnalyser();
-    beatAnalyser.fftSize = 256;
-    beatAnalyser.smoothingTimeConstant = 0.5;
+    // At 48 kHz a 256-point FFT has no bin below 187 Hz except DC.
+    beatAnalyser.fftSize = 2048;
+    beatAnalyser.smoothingTimeConstant = 0.25;
     beatAnalyser.minDecibels = -90;
     beatAnalyser.maxDecibels = -10;
     beatData = new Uint8Array(beatAnalyser.frequencyBinCount);
@@ -563,7 +591,7 @@ function ensureGraph() {
       tail = lim;
     }
     tail.connect(audioCtx.destination);
-  } catch { audioCtx = null; analyser = null; }
+  } catch { audioCtx = null; analyser = null; beatAnalyser = null; }
 }
 
 // ----- playback -----
@@ -579,23 +607,22 @@ function playTrack(index, offset) {
   const s = state.current;
   const t = s && s.tracks[index];
   if (!t) return;
-  state.index = index;
-  state.loadedIndex = index;
-  state.pendingOffset = 0;
+  cancelScrub();
+  const reuse = state.loadedIndex === index && !audio.error;
+  state.index = state.loadedIndex = index;
+  state.pendingOffset = offset;
+  if (!reuse) audio.src = srcFor(t);
+  else if (audio.readyState > 0) audio.currentTime = offset;
+  ensureGraph();
+  audio.play().catch(() => { /* interrupted by pause, track change or autoplay policy */ });
   renderItem(t);
-  audio.src = srcFor(t);
-  const onMeta = () => {
-    audio.removeEventListener('loadedmetadata', onMeta);
-    if (offset > 0.2 && offset < t.dur - 0.2) {
-      try { audio.currentTime = offset; } catch { /* start at 0 */ }
-    }
-    ensureGraph();
-    const p = audio.play();
-    if (p && p.catch) p.catch(() => { /* blocked until a user gesture */ });
-  };
-  audio.addEventListener('loadedmetadata', onMeta);
-  audio.load();
 }
+// One listener for the current source. A seek during loading replaces the
+// pending offset without reloading the MP3 or queuing another play request.
+audio.addEventListener('loadedmetadata', () => {
+  if (state.loadedIndex !== state.index || !audio.readyState) return;
+  if (state.pendingOffset > 0) audio.currentTime = state.pendingOffset;
+});
 function onEnded() {
   if (asleep) return;
   if (sleepMode === 'eot') { goToSleep(); return; } // end-of-track sleep (unknown-duration path)
@@ -609,7 +636,7 @@ function onEnded() {
 function onError() {
   if (asleep) return;
   const s = state.current;
-  if (!s || !audio.src) return;
+  if (!s || !audio.src || state.loadedIndex !== state.index) return;
   const now = Date.now();
   state.errCount = now - state.errAt < 5000 ? state.errCount + 1 : 0;
   state.errAt = now;
@@ -617,7 +644,7 @@ function onError() {
   // Paced retry: an immediate retry loop hammers the CDN with dozens of
   // requests per second when the network is down.
   setTimeout(() => {
-    if (state.current !== s) return;
+    if (state.current !== s || !audio.error || state.loadedIndex !== state.index || asleep) return;
     if (liveActive()) playTrack((state.index + 1) % s.tracks.length, 0);
     else stepTrack(1);
   }, 1000);
@@ -627,7 +654,7 @@ function onError() {
 function resumePersonal() {
   const s = state.current;
   if (!s) return;
-  if (state.loadedIndex === state.index && audio.src) {
+  if (state.loadedIndex === state.index && audio.src && !audio.error) {
     ensureGraph();
     const p = audio.play();
     if (p && p.catch) p.catch(() => { /* blocked until a user gesture */ });
@@ -637,7 +664,7 @@ function resumePersonal() {
 }
 function togglePlay() {
   if (asleep) { wake(); return; }
-  if (document.body.classList.contains('playing')) { audio.pause(); return; }
+  if (!audio.paused) { audio.pause(); return; }
   if (!state.current) return;
   if (liveActive()) tuneIn(); else resumePersonal();
 }
@@ -646,8 +673,9 @@ function stepTrack(dir) {
   if (!s) return;
   goPersonal();
   // Standard player behaviour: "prev" a few seconds into a track restarts it.
-  if (dir < 0 && state.loadedIndex === state.index && (audio.currentTime || 0) > 3) {
-    try { audio.currentTime = 0; return; } catch { /* fall through to the jump */ }
+  if (dir < 0 && state.loadedIndex === state.index && trackPosition() > 3) {
+    commitSeek(0);
+    return;
   }
   const pl = playlistFor(s);
   const cur = s.tracks[state.index];
@@ -663,45 +691,105 @@ function stepTrack(dir) {
 function paintShuffle() {
   shufBtn.classList.toggle('on', !!(state.current && cfgFor(state.current.id).sh));
 }
-// Seek: scrubbing takes you off-air (a synced broadcast can't be rewound).
-let seeking = false;
-function seekAt(clientX) {
-  const s = state.current;
-  const t = s && s.tracks[state.index];
-  if (!t) return;
-  const r = progressEl.getBoundingClientRect();
-  const frac = Math.max(0, Math.min(1, (clientX - r.left) / r.width));
-  goPersonal();
-  const target = frac * t.dur;
-  if (state.loadedIndex === state.index && audio.readyState > 0) {
-    try { audio.currentTime = target; } catch { state.pendingOffset = target; }
-  } else {
-    state.pendingOffset = target; // committed on pointerup
+// Preview on every pointer event. Only the release should make the decoder
+// jump (and potentially fetch a new byte range from the CDN).
+let scrub = null;
+function paintPosition(cur, dur) {
+  const width = Math.round(Math.min(1, Math.max(0, cur / dur)) * 10000) / 100 + '%';
+  if (progressFill.style.width !== width) progressFill.style.width = width;
+  const now = fmt(cur), total = fmt(dur);
+  if (timeNow.textContent !== now || timeDur.textContent !== total) {
+    timeNow.textContent = now;
+    timeDur.textContent = total;
+    progressEl.setAttribute('aria-valuemax', Math.floor(dur));
+    progressEl.setAttribute('aria-valuenow', Math.floor(cur));
+    progressEl.setAttribute('aria-valuetext', now + ' / ' + total);
   }
 }
-progressEl.addEventListener('pointerdown', (e) => {
-  if (asleep) return;
-  seeking = true;
-  try { progressEl.setPointerCapture(e.pointerId); } catch { /* ignore */ }
-  seekAt(e.clientX);
-  e.preventDefault();
-});
-progressEl.addEventListener('pointermove', (e) => { if (seeking) seekAt(e.clientX); });
-function endSeek() {
-  if (!seeking) return;
-  seeking = false;
-  // Track wasn't loaded (we were stopped, or came off live) — start it there now.
-  if (state.loadedIndex !== state.index || !(audio.readyState > 0)) {
-    playTrack(state.index, state.pendingOffset || 0);
+function commitSeek(seconds) {
+  const t = state.current?.tracks[state.index];
+  if (!t || asleep) return;
+  const target = Math.max(0, Math.min(seconds, t.dur));
+  goPersonal();
+  if (state.loadedIndex !== state.index || audio.error) {
+    playTrack(state.index, target);
+  } else {
+    state.pendingOffset = target;
+    if (audio.readyState > 0) audio.currentTime = target;
   }
+  paintPosition(target, t.dur);
   savePos();
 }
-progressEl.addEventListener('pointerup', endSeek);
-progressEl.addEventListener('pointercancel', endSeek);
+function previewSeek(e) {
+  if (scrub?.id !== e.pointerId) return;
+  const { left, width, dur } = scrub;
+  const at = Math.max(0, Math.min(1, (e.clientX - left) / width)) * dur;
+  paintPosition(at, dur);
+  return at;
+}
+function cancelScrub() {
+  scrub = null;
+  progressEl.classList.remove('scrubbing');
+}
+progressEl.addEventListener('pointerdown', (e) => {
+  const t = state.current?.tracks[state.index];
+  if (asleep || !t || scrub || e.button !== 0) return;
+  const { left, width } = progressEl.getBoundingClientRect();
+  progressEl.setPointerCapture(e.pointerId);
+  scrub = { id: e.pointerId, left, width, dur: t.dur };
+  progressEl.classList.add('scrubbing');
+  previewSeek(e);
+});
+progressEl.addEventListener('pointermove', previewSeek);
+progressEl.addEventListener('pointerup', (e) => {
+  if (scrub?.id !== e.pointerId) return;
+  const target = previewSeek(e);
+  cancelScrub();
+  commitSeek(target);
+});
+function abortSeek(e) {
+  if (scrub?.id === e.pointerId) cancelScrub();
+}
+progressEl.addEventListener('pointercancel', abortSeek);
+progressEl.addEventListener('lostpointercapture', abortSeek);
+progressEl.addEventListener('keydown', (e) => {
+  const t = state.current?.tracks[state.index];
+  if (!t || scrub) return;
+  const at = liveActive() && audio.paused ? locate(state.current, estServerNow()).offset : trackPosition();
+  const targets = { ArrowLeft: at - 5, ArrowDown: at - 5, ArrowRight: at + 5, ArrowUp: at + 5, Home: 0, End: t.dur };
+  if (!Object.hasOwn(targets, e.key)) return;
+  e.preventDefault();
+  e.stopPropagation();
+  commitSeek(targets[e.key]);
+});
 
 // ----- visualizer -----
 let vizW = 0, vizH = 0, dpr = 1;
-let bgPulse = 0, bassAvg = 0, lastPulseVar = -1;
+let bgPulse = 0, bassAvg = 0, lastPulseVar = -1, lastFrame = 0;
+function updateBeat(dt) {
+  let bass = 0, target = 0;
+  if (!state.reactOff && !audio.paused && !audio.seeking && audio.readyState >= 3) {
+    if (beatAnalyser) {
+      beatAnalyser.getByteFrequencyData(beatData);
+      const binHz = audioCtx.sampleRate / beatAnalyser.fftSize;
+      const lo = Math.max(1, Math.round(40 / binHz));
+      const hi = Math.max(lo, Math.round(165 / binHz));
+      for (let i = lo; i <= hi; i++) bass += beatData[i];
+      bass /= (hi - lo + 1) * 255;
+      target = Math.min(1, Math.max(0, (bass - bassAvg) * 5));
+    } else {
+      // Mobile keeps native audio for lock-screen playback. Use a gentle
+      // synthetic pulse tied to the playback clock when no spectrum is available.
+      const t = audio.currentTime;
+      bass = .44 + .08 * Math.sin(t * 1.4);
+      target = .6 * Math.pow(.5 + .5 * Math.cos(t * 2 * Math.PI * 1.95), 5);
+    }
+  }
+  // Time-based envelopes keep the same attack and release on 60/120 Hz displays.
+  bassAvg += (bass - bassAvg) * (1 - Math.exp(-dt / .34));
+  bgPulse += (target - bgPulse) * (1 - Math.exp(-dt / (target > bgPulse ? .045 : .16)));
+  if (state.reactOff) bassAvg = bgPulse = 0;
+}
 function sizeViz() {
   const r = viz.getBoundingClientRect();
   dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -710,10 +798,10 @@ function sizeViz() {
   viz.height = Math.round(vizH * dpr);
 }
 function getSpectrum() {
-  const playing = document.body.classList.contains('playing');
+  const playing = !state.reactOff && document.body.classList.contains('playing');
   if (analyser && playing) { analyser.getByteFrequencyData(freqData); return freqData; }
   if (!synthArr) synthArr = new Uint8Array(64);
-  const t = performance.now() / 1000;
+  const t = state.reactOff ? 0 : performance.now() / 1000;
   const amp = playing ? 150 : 34;
   const floor = playing ? 38 : 8;
   for (let i = 0; i < synthArr.length; i++) {
@@ -728,33 +816,16 @@ function levelOf(data) {
   for (let i = 0; i < n; i++) s += data[i];
   return s / n / 255;
 }
-const BARS = 72;
 function drawViz(data) {
-  if (!vizW) return;
   vctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   vctx.clearRect(0, 0, vizW, vizH);
-  const cx = vizW / 2, cy = vizH / 2;
-  const inner = vizW * 0.36;
-  const maxLen = vizW / 2 - inner - 3;
-  const c1 = (state.current && state.current.color) || '#2ff3c4';
-  const c2 = (state.current && state.current.color2) || '#2bb6ff';
-  vctx.lineWidth = 3;
-  vctx.lineCap = 'round';
-  for (let i = 0; i < BARS; i++) {
-    const m = Math.min(i, BARS - i); // mirror across the vertical axis -> symmetric ring
-    const idx = Math.floor((m / (BARS / 2)) * data.length * 0.8);
-    const v = (data[idx] || 0) / 255;
-    const len = 3 + v * maxLen;
-    const ang = (i / BARS) * Math.PI * 2 - Math.PI / 2;
-    const ca = Math.cos(ang), sa = Math.sin(ang);
-    vctx.strokeStyle = lerpColor(c1, c2, i / BARS);
-    vctx.globalAlpha = 0.32 + v * 0.68;
-    vctx.beginPath();
-    vctx.moveTo(cx + ca * inner, cy + sa * inner);
-    vctx.lineTo(cx + ca * (inner + len), cy + sa * (inner + len));
-    vctx.stroke();
+  const bars = Math.floor(vizW / 4);
+  vctx.fillStyle = state.current.color;
+  for (let i = 0; i < bars; i++) {
+    const level = data[Math.floor(i * data.length * 0.65 / bars)] / 255;
+    const h = Math.round(2 + level * (vizH - 2));
+    vctx.fillRect(i * 4, (vizH - h) / 2, 2, h);
   }
-  vctx.globalAlpha = 1;
 }
 function drawVU(level) {
   const mult = [1.0, 1.45, 0.8];
@@ -765,6 +836,7 @@ function drawVU(level) {
 
 // ----- WebGL flowing "liquid" gradient background -----
 const GL_FS = `precision highp float;
+uniform float u_pulse;
 uniform vec2 u_res; uniform float u_time; uniform vec3 u_c1; uniform vec3 u_c2; uniform float u_warp; uniform float u_day;
 vec2 hash(vec2 p){p=vec2(dot(p,vec2(127.1,311.7)),dot(p,vec2(269.5,183.3)));return -1.0+2.0*fract(sin(p)*43758.5453123);}
 float noise(vec2 p){vec2 i=floor(p),f=fract(p);vec2 u=f*f*(3.0-2.0*f);
@@ -774,26 +846,27 @@ float fbm(vec2 p){float v=0.0,a=0.5;for(int i=0;i<3;i++){v+=a*noise(p);p*=2.0;a*
 void main(){
  vec2 uv=gl_FragCoord.xy/u_res;
  vec2 p=uv;p.x*=u_res.x/u_res.y;p*=1.8;
- float t=u_time*0.035;
+ float t=u_time*0.042;
+ p+=0.038*u_pulse*sin(p.yx*3.0+vec2(t,-t));
  float w=2.5*u_warp;
  vec2 q=vec2(fbm(p+vec2(0.0,t)),fbm(p+vec2(5.2,1.3)-t));
  vec2 r=vec2(fbm(p+w*q+vec2(1.7,9.2)+t*0.6),fbm(p+w*q+vec2(8.3,2.8)-t*0.4));
  float f=clamp(fbm(p+w*r)*0.5+0.5,0.0,1.0);
+ // Separate the moving colours in night mode without raising the average light level.
+ f=clamp(0.5+(f-0.5)*mix(2.25,1.0,u_day),0.0,1.0);
  float m=clamp(length(r)*0.7,0.0,1.0);
  vec3 col=mix(u_c1,u_c2,smoothstep(0.25,0.85,f));
  col=mix(col,(u_c1+u_c2)*0.5,m*0.4);
  col*=0.18+0.66*f;
  // Time-of-day mood (u_day: 0=deep night, 1=bright day) — Horizon-style cycle.
- // Night = cooler + dimmer (calm); day = warmer + brighter (energetic). Beat
- // reaction is untouched (it lives in flow speed, not here).
  col*=mix(vec3(0.86,0.94,1.14),vec3(1.10,1.01,0.88),u_day);
  col*=mix(0.72,1.14,u_day);
- col*=smoothstep(0.95,0.25,length(uv-0.5));
+ col*=1.0-smoothstep(0.25,0.95,length(uv-0.5));
  col+=(fract(sin(dot(gl_FragCoord.xy,vec2(12.9898,78.233)))*43758.545)-0.5)*0.012;
  gl_FragColor=vec4(col,1.0);
 }`;
-let gl = null, glProg = null, glTime = 0, glLast = 0, glSpeed = 1, glWarp = 1;
-let glDay = 1, glDayTarget = 1; // time-of-day mood: 0 = deep night, 1 = bright day
+let gl = null, glProg = null, glTime = 0, glSpeed = 1, glWarp = 1;
+let glDay = 0, glDayTarget = 0; // time-of-day mood: 0 = deep night, 1 = bright day
 const glU = {};
 const glC = [0.2, 0.95, 0.77, 0.17, 0.71, 1.0];
 const glTarget = glC.slice();
@@ -815,7 +888,7 @@ function initGL() {
     const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b);
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, -1, 1, 1, -1, 1, 1]), gl.STATIC_DRAW);
     const lp = gl.getAttribLocation(glProg, 'p'); gl.enableVertexAttribArray(lp); gl.vertexAttribPointer(lp, 2, gl.FLOAT, false, 0, 0);
-    for (const k of ['res', 'time', 'c1', 'c2', 'warp', 'day']) glU[k] = gl.getUniformLocation(glProg, 'u_' + k);
+    for (const k of ['res', 'time', 'c1', 'c2', 'warp', 'day', 'pulse']) glU[k] = gl.getUniformLocation(glProg, 'u_' + k);
     sizeGL();
     if (state.current) setGLColors(state.current);
     document.body.classList.add('gl-active');
@@ -836,26 +909,20 @@ function setGLColors(s) {
   glTarget[0] = a[0]; glTarget[1] = a[1]; glTarget[2] = a[2];
   glTarget[3] = b[0]; glTarget[4] = b[1]; glTarget[5] = b[2];
 }
-function drawGL(pulse, energy) {
+function drawGL(dt) {
   if (!gl) return;
-  const now = performance.now();
-  const dt = glLast ? Math.min(0.05, (now - glLast) / 1000) : 0; // clamp to avoid jumps after a hidden tab
-  glLast = now;
-  // The beat drives MOTION, not brightness. Asymmetric slew on flow speed: the
-  // attack is fast (a kick reads as a real punch) but finite — no frame-to-frame
-  // teleport; the release is slow so it breathes back down. The slow bass energy
-  // keeps the flow visibly alive BETWEEN kicks. Warp follows only that slow
-  // energy: warp changes reshape the whole fbm pattern, so per-beat warp = jitter.
-  const p = state.reactOff ? 0 : (pulse || 0);
-  const e = state.reactOff ? 0 : (energy || 0);
-  const sT = 1.0 + e * 2.0 + p * 7.0;
-  glSpeed += (sT - glSpeed) * (sT > glSpeed ? 0.25 : 0.10);
-  glWarp += (1.0 + e * 0.5 - glWarp) * 0.02;
-  glTime += dt * glSpeed;
-  for (let i = 0; i < 6; i++) glC[i] += (glTarget[i] - glC[i]) * 0.05;
-  glDay += (glDayTarget - glDay) * 0.03; // slow morph on day↔night toggle / clock drift
+  if (!state.reactOff) {
+    const speed = 1 + bassAvg * 2.4 + bgPulse * 6;
+    glSpeed += (speed - glSpeed) * (1 - Math.exp(-dt / (speed > glSpeed ? .06 : .17)));
+    glWarp += (1 + bassAvg * .5 - glWarp) * (1 - Math.exp(-dt / .8));
+    glTime += dt * glSpeed;
+  }
+  const fade = state.reactOff ? 1 : 1 - Math.exp(-dt / .32);
+  for (let i = 0; i < 6; i++) glC[i] += (glTarget[i] - glC[i]) * fade;
+  glDay += (glDayTarget - glDay) * fade;
   gl.uniform2f(glU.res, glCanvas.width, glCanvas.height);
   gl.uniform1f(glU.time, glTime);
+  gl.uniform1f(glU.pulse, bgPulse);
   gl.uniform1f(glU.warp, glWarp);
   gl.uniform1f(glU.day, glDay);
   gl.uniform3f(glU.c1, glC[0], glC[1], glC[2]);
@@ -864,58 +931,32 @@ function drawGL(pulse, energy) {
 }
 
 // ----- main loop -----
-function loop() {
+function loop(now) {
   requestAnimationFrame(loop);
   const s = state.current;
   if (!s) return;
-  let cur, dur;
-  if (document.body.classList.contains('playing')) {
-    const t = s.tracks[state.index];
-    if (!t) return;
-    cur = audio.currentTime || 0;
-    dur = t.dur;
-  } else if (liveActive()) {
-    const loc = locate(s, estServerNow());
-    if (loc.index !== state.index && !state.switching) {
-      state.index = loc.index;
-      renderItem(s.tracks[loc.index]);
+  if (!scrub) {
+    if (liveActive() && audio.paused) {
+      const loc = locate(s, estServerNow());
+      if (loc.index !== state.index) {
+        state.index = loc.index;
+        renderItem(s.tracks[loc.index]);
+      }
+      paintPosition(loc.offset, s.tracks[loc.index].dur);
+    } else {
+      const t = s.tracks[state.index];
+      if (t) paintPosition(trackPosition(), t.dur);
     }
-    cur = loc.offset;
-    dur = s.tracks[loc.index].dur;
-  } else {
-    // Personal mode, paused: the position is wherever the user left it.
-    const t = s.tracks[state.index];
-    if (!t) return;
-    cur = state.loadedIndex === state.index ? (audio.currentTime || 0) : (state.pendingOffset || 0);
-    dur = t.dur;
   }
-  // Quantize/diff DOM writes — identical values every frame still cost style recalc.
-  progressFill.style.width = (Math.round(Math.max(0, Math.min(100, (cur / dur) * 100)) * 10) / 10) + '%';
-  const tN = fmt(cur), tD = fmt(dur);
-  if (timeNow.textContent !== tN) timeNow.textContent = tN;
-  if (timeDur.textContent !== tD) timeDur.textContent = tD;
 
   const data = getSpectrum();
   drawViz(data);
   drawVU(levelOf(data));
-  // Beat-reactive background: punch on bass transients (kick/drums), then decay.
-  const reactive = beatAnalyser && document.body.classList.contains('playing') && !state.reactOff;
-  let target = 0;
-  if (reactive) {
-    beatAnalyser.getByteFrequencyData(beatData);
-    let bass = 0;
-    for (let k = 1; k <= 4; k++) bass += beatData[k];
-    bass = bass / 4 / 255;
-    bassAvg += (bass - bassAvg) * 0.05;
-    target = Math.min(1, Math.max(0, (bass - bassAvg) * 6.5));
-  } else {
-    bassAvg = 0;
-  }
-  // Quick attack, moderate release: each kick is a distinct surge, but rounded
-  // enough that the background never twitches.
-  bgPulse += (target > bgPulse ? 0.3 : 0.14) * (target - bgPulse);
+  const dt = lastFrame ? Math.min(.05, (now - lastFrame) / 1000) : 0;
+  lastFrame = now;
+  updateBeat(dt);
   if (gl) {
-    drawGL(bgPulse, bassAvg);
+    drawGL(dt);
   } else {
     // CSS-blob fallback reads --pulse; quantize so no-op frames skip style recalc.
     const q = Math.round(bgPulse * 100) / 100;
@@ -954,12 +995,18 @@ function setupVolume() {
   });
 }
 function setupReact() {
-  state.reactOff = localStorage.getItem('forza:react') === 'off';
-  reactBtn.classList.toggle('off', state.reactOff);
+  const saved = localStorage.getItem('forza:react');
+  state.reactOff = saved ? saved === 'off' : matchMedia('(prefers-reduced-motion: reduce)').matches;
+  function paintMotion() {
+    reactBtn.classList.toggle('off', state.reactOff);
+    reactBtn.setAttribute('aria-pressed', String(!state.reactOff));
+    document.body.classList.toggle('motion-off', state.reactOff);
+  }
+  paintMotion();
   reactBtn.addEventListener('click', () => {
     state.reactOff = !state.reactOff;
     localStorage.setItem('forza:react', state.reactOff ? 'off' : 'on');
-    reactBtn.classList.toggle('off', state.reactOff);
+    paintMotion();
   });
 }
 
@@ -972,9 +1019,10 @@ let themeMode = 'night';
 // Plain day/night toggle (no auto/clock mode). d = 1 day, 0 night.
 function applyTod(snap) {
   const d = themeMode === 'day' ? 1 : 0;
+  document.documentElement.dataset.theme = themeMode;
   glDayTarget = d;
   if (snap) glDay = d;
-  themeBtn.innerHTML = d ? ICON_SUN : ICON_MOON;
+  if (snap) themeBtn.innerHTML = ICON_SUN + ICON_MOON;
   const lbl = d ? 'Theme: Day' : 'Theme: Night';
   themeBtn.title = lbl;
   themeBtn.setAttribute('aria-label', lbl);
@@ -983,7 +1031,7 @@ function applyTod(snap) {
 }
 function setupTheme() {
   const saved = localStorage.getItem('forza:tod');
-  themeMode = THEME_MODES.includes(saved) ? saved : 'night';
+  if (THEME_MODES.includes(saved)) themeMode = saved;
   applyTod(true);
   themeBtn.addEventListener('click', () => {
     themeMode = themeMode === 'day' ? 'night' : 'day';
@@ -1004,17 +1052,25 @@ if (!listenerId) {
   sessionStorage.setItem('forza:lid', listenerId);
 }
 
+const compactCount = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 });
+const countLabel = (n) => Math.abs(n) < 10000 ? String(n) : compactCount.format(n);
+
 // Tween the number up/down instead of snapping.
 let lcCur = 0, lcRAF = 0;
 function animateCount(to) {
   cancelAnimationFrame(lcRAF);
-  if (to === Math.round(lcCur)) { lcCur = to; lcNum.textContent = to; return; }
+  lcNum.title = String(to);
+  if (state.reactOff || to === Math.round(lcCur)) {
+    lcCur = to;
+    lcNum.textContent = countLabel(to);
+    return;
+  }
   const from = lcCur, start = performance.now(), dur = 650;
   const step = (t) => {
     const p = Math.min(1, (t - start) / dur);
     lcCur = from + (to - from) * (1 - Math.pow(1 - p, 3));
-    lcNum.textContent = Math.round(lcCur);
-    if (p < 1) lcRAF = requestAnimationFrame(step); else { lcCur = to; lcNum.textContent = to; }
+    lcNum.textContent = countLabel(Math.round(lcCur));
+    if (p < 1) lcRAF = requestAnimationFrame(step);
   };
   lcRAF = requestAnimationFrame(step);
 }
@@ -1029,14 +1085,14 @@ function updateDelta(n) {
   for (const s of lcSamples) if (now - s.t >= 45000) ref = s;
   const d = ref ? n - ref.n : 0;
   lcDelta.className = 'lc-delta' + (d > 0 ? ' up' : d < 0 ? ' down' : '');
-  lcDelta.textContent = d > 0 ? `▲ +${d}` : d < 0 ? `▼ ${d}` : '';
+  lcDelta.textContent = d > 0 ? '▲ +' + countLabel(d) : d < 0 ? '▼ ' + countLabel(d) : '';
 }
 
 // Country flags (images from flagcdn — emoji flags don't render on Windows).
 function renderFlags(countries) {
+  lcFlags.replaceChildren();
   if (!Array.isArray(countries)) return;
-  lcFlags.textContent = '';
-  for (const { cc, n } of countries) {
+  for (const { cc, n } of countries.slice(0, 6)) {
     if (!/^[A-Za-z]{2}$/.test(cc || '')) continue;
     const lc = cc.toLowerCase();
     const chip = document.createElement('span');
@@ -1047,7 +1103,8 @@ function renderFlags(countries) {
     img.width = 20; img.height = 15; img.alt = cc; img.loading = 'lazy';
     img.onerror = () => { const t = document.createElement('span'); t.className = 'lc-cc'; t.textContent = cc; chip.replaceChild(t, img); };
     const num = document.createElement('i');
-    num.textContent = n;
+    num.textContent = countLabel(n);
+    chip.title = cc + ' · ' + n;
     chip.append(img, num);
     lcFlags.append(chip);
   }
@@ -1071,8 +1128,8 @@ async function pingListeners() {
     if (!r.ok) throw 0;
     const data = await r.json();
     // KV propagation can lag a few seconds — if we're playing, we count for sure.
-    const shown = Math.max(data.n | 0, playing ? 1 : 0);
-    listenersEl.hidden = shown < 1;
+    const shown = Math.max(Number(data.n) || 0, playing ? 1 : 0);
+    listenersEl.inert = shown < 1;
     if (shown >= 1) {
       if (shown > lcLast) {
         listenersEl.classList.add('bump');
@@ -1095,10 +1152,13 @@ const suggestSend = $('suggestSend');
 const suggestStatus = $('suggestStatus');
 function openSuggest() {
   suggestStatus.textContent = '';
-  suggestModal.hidden = false;
+  suggestModal.inert = false;
   suggestText.focus();
 }
-function closeSuggest() { suggestModal.hidden = true; }
+function closeSuggest() {
+  suggestModal.inert = true;
+  $('suggestBtn').focus({ preventScroll: true });
+}
 $('suggestBtn').addEventListener('click', openSuggest);
 suggestModal.addEventListener('click', (e) => {
   if (e.target.closest('[data-close]')) closeSuggest();
@@ -1117,7 +1177,7 @@ suggestSend.addEventListener('click', async () => {
     if (!r.ok) throw 0;
     suggestStatus.textContent = 'Got it — thanks! 🤘';
     suggestText.value = '';
-    setTimeout(() => { closeSuggest(); suggestSend.disabled = false; }, 1400);
+    setTimeout(() => { if (!suggestModal.inert) closeSuggest(); suggestSend.disabled = false; }, 1400);
   } catch {
     // Endpoint missing (local dev / KV not bound yet) — hand off to email.
     suggestSend.disabled = false;
@@ -1141,11 +1201,14 @@ function embedSnippet() {
 function openEmbed() {
   embedStatus.textContent = '';
   embedCode.value = embedSnippet();
-  embedModal.hidden = false;
+  embedModal.inert = false;
   embedCode.focus();
   embedCode.select();
 }
-function closeEmbed() { embedModal.hidden = true; }
+function closeEmbed() {
+  embedModal.inert = true;
+  $('embedBtn').focus({ preventScroll: true });
+}
 $('embedBtn').addEventListener('click', openEmbed);
 embedModal.addEventListener('click', (e) => { if (e.target.closest('[data-close]')) closeEmbed(); });
 embedCopy.addEventListener('click', async () => {
@@ -1177,13 +1240,10 @@ function fmtRemain(ms) {
 function updateSleepUI() {
   const active = sleepMode != null;
   sleepBtn.classList.toggle('on', active);
-  sleepOff.hidden = !active;
-  if (!active) { sleepBadge.hidden = true; sleepBtn.title = 'Sleep timer'; return; }
-  if (sleepMode === 'eot' && !sleepDeadline) {
-    sleepBadge.hidden = true; sleepBtn.title = 'Sleep at end of track'; return;
-  }
+  sleepBadge.classList.toggle('visible', sleepMode === 'timer' && sleepDeadline > Date.now());
+  if (!active) { sleepBtn.title = 'Sleep timer'; return; }
+  if (sleepMode === 'eot') { sleepBtn.title = 'Sleep at end of track'; return; }
   const rem = sleepDeadline - Date.now();
-  sleepBadge.hidden = rem <= 0;
   sleepBadge.textContent = Math.max(1, Math.ceil(rem / 60000));
   sleepBtn.title = 'Sleep in ' + fmtRemain(rem);
 }
@@ -1210,13 +1270,14 @@ function goToSleep() {
   asleep = true;
   preSleepVol = audio.volume;
   clearSleep();          // timer consumed — reset the button/badge
-  showSleepOverlay();
+  closeSleepMenu();
+  sleepOverlay.inert = false;
   fadeAndPause(preSleepVol);
 }
 function wake() {
   if (!asleep) return;
   asleep = false;
-  hideSleepOverlay();
+  sleepOverlay.inert = true;
   audio.volume = preSleepVol; // in case we were woken mid-fade
   if (state.current) { if (liveActive()) tuneIn(); else resumePersonal(); }
 }
@@ -1227,23 +1288,27 @@ function armTimer(ms) {
 }
 function startSleep(min) { sleepMode = 'timer'; armTimer(min * 60000); updateSleepUI(); }
 function startSleepEOT() {
+  clearSleep();
   // No timer: onEnded() fires goToSleep() the instant the current track ends,
   // before it would advance — clean, no next-track blip and no duration math.
   sleepMode = 'eot';
   updateSleepUI();
 }
-function showSleepOverlay() {
-  sleepOverlay.hidden = false;
-  requestAnimationFrame(() => sleepOverlay.classList.add('show'));
-}
-function hideSleepOverlay() {
-  sleepOverlay.classList.remove('show');
-  setTimeout(() => { if (!asleep) sleepOverlay.hidden = true; }, 600);
-}
 sleepOverlay.addEventListener('click', wake);
-function openSleepMenu() { sleepMenu.hidden = false; sleepBtn.setAttribute('aria-expanded', 'true'); updateSleepUI(); }
-function closeSleepMenu() { sleepMenu.hidden = true; sleepBtn.setAttribute('aria-expanded', 'false'); }
-sleepBtn.addEventListener('click', (e) => { e.stopPropagation(); sleepMenu.hidden ? openSleepMenu() : closeSleepMenu(); });
+
+// Inert panels stop accepting input immediately. CSS can still finish the
+// exit transition, or reverse it if the listener reopens the panel.
+function openSleepMenu() {
+  sleepOff.hidden = sleepMode == null;
+  sleepMenu.inert = false;
+  sleepBtn.setAttribute('aria-expanded', 'true');
+}
+function closeSleepMenu() {
+  if (sleepMenu.contains(document.activeElement)) sleepBtn.focus({ preventScroll: true });
+  sleepMenu.inert = true;
+  sleepBtn.setAttribute('aria-expanded', 'false');
+}
+sleepBtn.addEventListener('click', () => sleepMenu.inert ? openSleepMenu() : closeSleepMenu());
 sleepMenu.addEventListener('click', (e) => {
   const b = e.target.closest('.sleep-opt');
   if (!b) return;
@@ -1252,10 +1317,8 @@ sleepMenu.addEventListener('click', (e) => {
   else if (b.dataset.min) startSleep(parseInt(b.dataset.min, 10));
   closeSleepMenu();
 });
-document.addEventListener('click', (e) => { if (!sleepMenu.hidden && !e.target.closest('.sleep-wrap')) closeSleepMenu(); });
-document.addEventListener('keydown', (e) => {
-  if (asleep) { if (e.key === 'Escape' || e.key === ' ') { e.preventDefault(); wake(); } return; }
-  if (e.key === 'Escape' && !sleepMenu.hidden) closeSleepMenu();
+document.addEventListener('click', (e) => {
+  if (!sleepMenu.inert && !e.target.closest('.sleep-wrap')) closeSleepMenu();
 });
 
 // ----- PWA install prompt (footer "Install app", appears when the browser offers it) -----
@@ -1281,13 +1344,12 @@ const IC_GRIP = '<svg viewBox="0 0 24 24" width="15" height="15" fill="currentCo
 const IC_EYE = '<svg class="ic-eye" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 12S6 5.8 12 5.8 21.5 12 21.5 12 18 18.2 12 18.2 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.6"/></svg>'
   + '<svg class="ic-eye-off" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 12S6 5.8 12 5.8 21.5 12 21.5 12 18 18.2 12 18.2 2.5 12 2.5 12z"/><line x1="4.5" y1="4.5" x2="19.5" y2="19.5"/></svg>';
 const IC_STAR = '<svg class="ic-star" viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.4l2.75 5.75 6.15.72-4.6 4.28 1.24 6.1L12 17.1l-5.54 3.15 1.24-6.1-4.6-4.28 6.15-.72z"/></svg>';
-const EDIT_HINT = 'Drag to reorder · the eye hides a track from your rotation';
 
 function paintPlCount() {
   const s = state.current;
   if (!s) return;
   const hidden = (cfgFor(s.id).h || []).length;
-  plCount.textContent = s.tracks.length + ' tracks' + (hidden ? ' · ' + hidden + ' hidden' : '');
+  plCount.textContent = s.tracks.length + (s.tracks.length === 1 ? ' track' : ' tracks') + (hidden ? ' · ' + hidden + ' hidden' : '');
 }
 function renderPlPanel() {
   const s = state.current;
@@ -1317,36 +1379,37 @@ function renderPlPanel() {
   renderMyStationHead(s);
 }
 function updatePlActive() {
-  if (plPanel.hidden) return;
+  if (plPanel.inert) return;
   const s = state.current;
   const t = s && s.tracks[state.index];
   const cur = t ? t.tid : '';
   for (const row of plList.children) row.classList.toggle('active', row.dataset.tid === cur);
 }
 function openPl() {
-  plPanel.hidden = false;
+  plPanel.inert = false;
+  setEdit(false);
   renderPlPanel();
   listBtn.classList.add('on');
-  void plPanel.offsetWidth; // flush styles so the slide-in transition actually runs
-  plPanel.classList.add('open');
+  listBtn.setAttribute('aria-expanded', 'true');
   const act = plList.querySelector('.active');
   if (act) act.scrollIntoView({ block: 'center' });
 }
 function closePl() {
-  plPanel.classList.remove('open');
+  if (plPanel.contains(document.activeElement)) listBtn.focus({ preventScroll: true });
+  plPanel.inert = true;
   listBtn.classList.remove('on');
-  setEdit(false);
-  setTimeout(() => { if (!plPanel.classList.contains('open')) plPanel.hidden = true; }, 330);
+  listBtn.setAttribute('aria-expanded', 'false');
 }
-listBtn.addEventListener('click', () => { plPanel.hidden ? openPl() : closePl(); });
+listBtn.addEventListener('click', () => plPanel.inert ? openPl() : closePl());
 plClose.addEventListener('click', closePl);
 
 function setEdit(on) {
   state.editMode = on;
   plPanel.classList.toggle('edit', on);
   plEditBtn.classList.toggle('on', on);
-  plReset.hidden = !on;
-  plSubText.textContent = on ? EDIT_HINT : '';
+  plReset.inert = !on;
+  clearTimeout(plFlashTO);
+  plSubText.classList.remove('visible');
 }
 plEditBtn.addEventListener('click', () => setEdit(!state.editMode));
 plReset.addEventListener('click', () => {
@@ -1380,10 +1443,12 @@ plList.addEventListener('click', (e) => {
     if (wasVirtual) {
       // Removing a track from My Station's own list drops the row entirely
       // (unlike hide) — and may even redirect away if it was the last one.
-      if (!plPanel.hidden) renderPlPanel();
+      if (!plPanel.inert) renderPlPanel();
     } else {
       row.classList.toggle('mine', added);
-      row.querySelector('.pl-star').title = added ? 'Remove from My Station' : 'Add to My Station';
+      const star = row.querySelector('.pl-star');
+      star.title = added ? 'Remove from My Station' : 'Add to My Station';
+      star.setAttribute('aria-label', star.title);
     }
     updateQueue();
     plFlash(added ? 'Added to My Station ★' : 'Removed from My Station');
@@ -1459,7 +1524,8 @@ let plFlashTO = 0;
 function plFlash(msg) {
   clearTimeout(plFlashTO);
   plSubText.textContent = msg;
-  plFlashTO = setTimeout(() => { plSubText.textContent = state.editMode ? EDIT_HINT : ''; }, 3000);
+  plSubText.classList.add('visible');
+  plFlashTO = setTimeout(() => plSubText.classList.remove('visible'), 3000);
 }
 plShare.addEventListener('click', async () => {
   if (!state.current) return;
@@ -1507,8 +1573,8 @@ function importFromHash() {
 }
 
 // ----- events -----
+audio.addEventListener('play', () => document.body.classList.add('playing'));
 audio.addEventListener('playing', () => {
-  document.body.classList.add('playing');
   if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'playing';
   pingListeners();
 });
@@ -1524,8 +1590,8 @@ emblem.addEventListener('click', togglePlay);
 playBtn.addEventListener('click', togglePlay);
 prevTrackBtn.addEventListener('click', () => stepTrack(-1));
 nextTrackBtn.addEventListener('click', () => stepTrack(1));
-prevBtn.addEventListener('click', () => goToStation(state.stationIndex - 1, -1));
-nextBtn.addEventListener('click', () => goToStation(state.stationIndex + 1, 1));
+prevBtn.addEventListener('click', () => goToStation(state.stationIndex - 1));
+nextBtn.addEventListener('click', () => goToStation(state.stationIndex + 1));
 liveBtn.addEventListener('click', () => {
   if (!state.live) goLive();
   else if (state.current && !document.body.classList.contains('playing')) tuneIn();
@@ -1550,11 +1616,22 @@ audio.addEventListener('timeupdate', () => {
 window.addEventListener('pagehide', savePos);
 
 document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape') { closeSuggest(); closeEmbed(); if (!plPanel.hidden) closePl(); return; }
+  if (asleep) {
+    if (e.key === 'Escape' || e.key === ' ') { e.preventDefault(); wake(); }
+    return;
+  }
+  if (e.key === 'Escape') {
+    if (!suggestModal.inert) closeSuggest();
+    else if (!embedModal.inert) closeEmbed();
+    else if (!sleepMenu.inert) closeSleepMenu();
+    else if (!plPanel.inert) closePl();
+    return;
+  }
   if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.isContentEditable)) return;
-  if (!suggestModal.hidden || !embedModal.hidden) return; // don't switch stations behind a dialog
-  if (e.key === 'ArrowLeft') goToStation(state.stationIndex - 1, -1);
-  else if (e.key === 'ArrowRight') goToStation(state.stationIndex + 1, 1);
+  if (!suggestModal.inert || !embedModal.inert) return; // don't switch stations behind a dialog
+  if (e.key === ' ' && e.target.closest('button')) return;
+  if (e.key === 'ArrowLeft') goToStation(state.stationIndex - 1);
+  else if (e.key === 'ArrowRight') goToStation(state.stationIndex + 1);
   else if (e.key === ' ') {
     e.preventDefault();
     togglePlay();
@@ -1577,7 +1654,7 @@ document.addEventListener('visibilitychange', () => {
 let resizeTimer = 0;
 window.addEventListener('resize', () => {
   clearTimeout(resizeTimer);
-  resizeTimer = setTimeout(() => { sizeViz(); sizeGL(); }, 150);
+  resizeTimer = setTimeout(() => { sizeViz(); sizeGL(); fitTrackTitle(); }, 150);
 });
 
 async function init() {
@@ -1596,19 +1673,17 @@ async function init() {
     data = await r.json();
   } catch {
     stationName.textContent = 'Radio unavailable';
-    stationTagline.textContent = '';
     return;
   }
   state.epoch = data.epoch;
   state.stations = data.stations || [];
   if (!state.stations.length) {
     stationName.textContent = 'No stations found';
-    stationTagline.textContent = '';
     return;
   }
   // Stable per-track ids so user configs survive manifest rebuilds.
   state.stations.forEach((s) => {
-    s.tracks.forEach((t) => { t.tid = tidOf(t.path); });
+    s.tracks.forEach((t) => { t.tid = tidOf(t.path); t.stationId = s.id; });
     s.byTid = new Map(s.tracks.map((t) => [t.tid, t]));
   });
   // Global lookup so My Station can pull tracks from any real station.
@@ -1617,7 +1692,6 @@ async function init() {
   refreshMyStation(); // pick up a previously-built My Station, if any
   if (localStorage.getItem(MODE_KEY) === 'personal') state.live = false;
   sizeViz();
-  state.stations.forEach((s) => { if (s.logo) { const img = new Image(); img.src = s.logo; } });
   initGL();
   const imported = importFromHash();
   const urlId = new URLSearchParams(location.search).get('station');
@@ -1627,6 +1701,7 @@ async function init() {
     || state.stations.find((s) => s.id === savedId)
     || state.stations[0];
   prepStation(initial);
+  document.fonts.ready.then(fitTrackTitle);
   if (imported) openPl(); // show what the link just set up
   setInterval(syncClock, 30000);
   pingListeners();

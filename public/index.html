@@ -21,9 +21,7 @@
   <link rel="manifest" href="/manifest.webmanifest" />
   <link rel="icon" href="/icon.svg" type="image/svg+xml" />
   <link rel="apple-touch-icon" href="/icons/icon-180.png" />
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet" />
+  <link rel="preload" href="/fonts/barlow-condensed-latin-800-italic.woff2" as="font" type="font/woff2" crossorigin />
   <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
@@ -42,20 +40,19 @@
 
   <header class="topbar">
     <div class="brand">
-      <svg class="brand-mark" viewBox="0 0 32 32" width="22" height="22" aria-hidden="true">
-        <g fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round">
-          <path d="M12 12a6 6 0 0 0 0 8" opacity="0.95" />
-          <path d="M20 12a6 6 0 0 1 0 8" opacity="0.95" />
-          <path d="M8.5 8.5a11 11 0 0 0 0 15" opacity="0.5" />
-          <path d="M23.5 8.5a11 11 0 0 1 0 15" opacity="0.5" />
-        </g>
-        <circle cx="16" cy="16" r="2.6" fill="currentColor" stroke="none" />
+      <svg class="brand-mark" viewBox="0 0 42 28" aria-hidden="true" fill="currentColor">
+        <path d="M0 19 6 9h6L6 19zm8 5L20 4h6L14 24zm8 4L33 0h7L23 28zm13-6L39 6h3L32 22z"/>
       </svg>
-      <span class="brand-name">FORZA<i>RADIO</i></span>
+      <span class="brand-name">FORZA RADIO</span>
     </div>
 
     <div class="topbar-right">
-      <button id="reactBtn" class="react-btn" aria-label="Background motion on/off" title="Background motion">
+      <div id="listeners" class="listeners" inert>
+        <span class="lc-main"><b id="lcNum">0</b>&nbsp;listening now</span>
+        <span id="lcDelta" class="lc-delta" aria-hidden="true"></span>
+        <span id="lcFlags" class="lc-flags" aria-hidden="true"></span>
+      </div>
+      <button id="reactBtn" class="react-btn" aria-label="Interface animations" title="Interface animations">
         <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
           <path d="M3 7q3 -3 6 0t6 0t6 0" />
           <path d="M3 12q3 -3 6 0t6 0t6 0" />
@@ -64,16 +61,16 @@
       </button>
       <button id="themeBtn" class="react-btn theme-btn" aria-label="Theme" title="Theme"></button>
       <div class="sleep-wrap">
-        <button id="sleepBtn" class="react-btn" aria-label="Sleep timer" title="Sleep timer" aria-haspopup="true" aria-expanded="false">
+        <button id="sleepBtn" class="react-btn" aria-label="Sleep timer" title="Sleep timer" aria-haspopup="menu" aria-controls="sleepMenu" aria-expanded="false">
           <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
             <path d="M9 3h6" />
             <path d="M12 3v3" />
             <circle cx="12" cy="14" r="7.4" />
             <path d="M12 14l3 -2.2" />
           </svg>
-          <span id="sleepBadge" class="sleep-badge" hidden></span>
+          <span id="sleepBadge" class="sleep-badge" aria-hidden="true"></span>
         </button>
-        <div id="sleepMenu" class="sleep-menu" hidden role="menu" aria-label="Sleep timer">
+        <div id="sleepMenu" class="sleep-menu" inert role="menu" aria-label="Sleep timer">
           <button class="sleep-opt" data-min="15" type="button" role="menuitem">15 min</button>
           <button class="sleep-opt" data-min="30" type="button" role="menuitem">30 min</button>
           <button class="sleep-opt" data-min="45" type="button" role="menuitem">45 min</button>
@@ -91,101 +88,107 @@
   </header>
 
   <main class="stage">
-    <section class="player glass">
-      <button id="prevBtn" class="nav-arrow nav-prev" aria-label="Previous station">
-        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7" /></svg>
-      </button>
-      <button id="nextBtn" class="nav-arrow nav-next" aria-label="Next station">
-        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5l7 7-7 7" /></svg>
-      </button>
-
-      <div class="emblem-wrap">
-        <canvas id="viz" class="viz" aria-hidden="true"></canvas>
-        <button id="emblem" class="emblem" aria-label="Play / pause" title="Play / pause">
-          <img id="emblemLogo" class="emblem-logo" alt="" />
-          <span id="emblemGlyph" class="emblem-glyph">★</span>
-          <svg class="emblem-play" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l11-6.5z" fill="currentColor" /></svg>
-        </button>
+    <section class="player" aria-labelledby="stationName">
+      <div class="poster" id="poster">
+        <button id="emblem" class="emblem" aria-label="Play / pause" title="Play / pause"></button>
+        <template id="posterTemplate">
+          <div class="poster-layer">
+            <img class="scenery" alt="" />
+            <div class="emblem-art">
+              <img class="emblem-logo" alt="" />
+              <span class="emblem-glyph"></span>
+            </div>
+            <div class="station-line">
+              <span class="freq"></span>
+              <span class="station-tagline"></span>
+            </div>
+          </div>
+        </template>
       </div>
-
-      <div id="np" class="np">
-        <div id="freq" class="freq"></div>
-        <div class="station-line">
-          <h1 id="stationName" class="station-name">Pick a station</h1>
-          <p id="stationTagline" class="station-tagline">SYNCED BROADCAST</p>
+      <div class="deck">
+        <div class="transport">
+          <div id="track" class="track">
+            <div class="track-title"><span id="trackTitle">—</span></div>
+            <div id="trackArtist" class="track-artist"></div>
+          </div>
+          <div class="controls">
+            <button id="shufBtn" class="t-btn t-side" aria-label="Shuffle" title="Shuffle">
+              <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M3 7h4.5L17 17h4" /><path d="M3 17h4.5L17 7h4" />
+                <path d="M18.5 4.5L21 7l-2.5 2.5" /><path d="M18.5 14.5L21 17l-2.5 2.5" />
+              </svg>
+            </button>
+            <div class="t-main">
+              <button id="prevTrackBtn" class="t-btn t-step" aria-label="Previous track" title="Previous track">
+                <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+                  <line x1="6" y1="6" x2="6" y2="18" /><path d="M18 6.5v11L9.5 12z" stroke="none" />
+                </svg>
+              </button>
+              <button id="playBtn" class="t-btn t-play" aria-label="Play / pause" title="Play / pause">
+                <svg class="t-ic-play" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path d="M8 5.5v13l11-6.5z" fill="currentColor" /></svg>
+                <svg class="t-ic-pause" viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" aria-hidden="true">
+                  <line x1="9" y1="6" x2="9" y2="18" /><line x1="15" y1="6" x2="15" y2="18" />
+                </svg>
+              </button>
+              <button id="nextTrackBtn" class="t-btn t-step" aria-label="Next track" title="Next track">
+                <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+                  <line x1="18" y1="6" x2="18" y2="18" /><path d="M6 6.5v11l8.5-5.5z" stroke="none" />
+                </svg>
+              </button>
+            </div>
+            <button id="listBtn" class="t-btn t-side" aria-label="Tracklist" title="Tracklist" aria-expanded="false" aria-controls="plPanel">
+              <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                <line x1="4" y1="6" x2="20" y2="6" /><line x1="4" y1="12" x2="20" y2="12" /><line x1="4" y1="18" x2="12" y2="18" />
+                <path d="M16.5 15.5l4 2.4-4 2.4z" fill="currentColor" stroke="none" />
+              </svg>
+            </button>
+          </div>
+          <div class="player-volume">
+            <button id="volBtn" class="vol-btn" data-level="high" aria-label="Mute">
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M4 9v6h4l5 4V5L8 9H4z" fill="currentColor" stroke="none" />
+                <path class="wave wave1" d="M16 9a4 4 0 0 1 0 6" />
+                <path class="wave wave2" d="M18.7 6.3a8 8 0 0 1 0 11.4" />
+                <line class="slash" x1="3" y1="3" x2="21" y2="21" />
+              </svg>
+            </button>
+            <input id="volSlider" class="vol-slider" type="range" min="0" max="1" step="0.01" value="0.8" aria-label="Volume" />
+          </div>
         </div>
-        <div id="track" class="track">
-          <div class="track-title"><span id="trackTitle">—</span></div>
-          <div id="trackArtist" class="track-artist"></div>
+        <div class="timeline">
+          <span id="timeNow">0:00</span>
+          <div id="progress" class="progress" role="slider" aria-label="Seek" aria-valuemin="0" aria-valuenow="0" tabindex="0">
+            <span id="progressFill" class="progress-fill"></span>
+          </div>
+          <span id="timeDur">0:00</span>
         </div>
-      </div>
-
-      <div id="progress" class="progress" role="slider" aria-label="Seek" tabindex="-1">
-        <span id="progressFill" class="progress-fill"></span>
-      </div>
-      <div class="times">
-        <span id="timeNow">0:00</span>
-        <span id="timeDur">0:00</span>
-      </div>
-
-      <div class="transport">
-        <button id="shufBtn" class="t-btn t-side" aria-label="Shuffle" title="Shuffle">
-          <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M3 7h4.5L17 17h4" /><path d="M3 17h4.5L17 7h4" />
-            <path d="M18.5 4.5L21 7l-2.5 2.5" /><path d="M18.5 14.5L21 17l-2.5 2.5" />
-          </svg>
-        </button>
-        <div class="t-main">
-          <button id="prevTrackBtn" class="t-btn t-step" aria-label="Previous track" title="Previous track">
-            <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" stroke="currentColor" stroke-width="2" stroke-linecap="round">
-              <line x1="6" y1="6" x2="6" y2="18" /><path d="M18 6.5v11L9.5 12z" stroke="none" />
-            </svg>
-          </button>
-          <button id="playBtn" class="t-btn t-play" aria-label="Play / pause" title="Play / pause">
-            <svg class="t-ic-play" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path d="M8 5.5v13l11-6.5z" fill="currentColor" /></svg>
-            <svg class="t-ic-pause" viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" aria-hidden="true">
-              <line x1="9" y1="6" x2="9" y2="18" /><line x1="15" y1="6" x2="15" y2="18" />
-            </svg>
-          </button>
-          <button id="nextTrackBtn" class="t-btn t-step" aria-label="Next track" title="Next track">
-            <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" stroke="currentColor" stroke-width="2" stroke-linecap="round">
-              <line x1="18" y1="6" x2="18" y2="18" /><path d="M6 6.5v11l8.5-5.5z" stroke="none" />
-            </svg>
-          </button>
-        </div>
-        <button id="listBtn" class="t-btn t-side" aria-label="Tracklist" title="Tracklist">
-          <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
-            <line x1="4" y1="6" x2="20" y2="6" /><line x1="4" y1="12" x2="20" y2="12" /><line x1="4" y1="18" x2="12" y2="18" />
-            <path d="M16.5 15.5l4 2.4-4 2.4z" fill="currentColor" stroke="none" />
-          </svg>
-        </button>
-      </div>
-
-      <div class="player-volume">
-        <button id="volBtn" class="vol-btn" data-level="high" aria-label="Mute">
-          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M4 9v6h4l5 4V5L8 9H4z" fill="currentColor" stroke="none" />
-            <path class="wave wave1" d="M16 9a4 4 0 0 1 0 6" />
-            <path class="wave wave2" d="M18.7 6.3a8 8 0 0 1 0 11.4" />
-            <line class="slash" x1="3" y1="3" x2="21" y2="21" />
-          </svg>
-        </button>
-        <input id="volSlider" class="vol-slider" type="range" min="0" max="1" step="0.01" value="0.8" aria-label="Volume" />
       </div>
     </section>
-    <div id="queue" class="queue" aria-hidden="true">
-      <div class="q-next"><span>NEXT</span> <b id="qNext"></b></div>
-      <div id="qRecent" class="q-recent"></div>
-    </div>
-    <div id="dots" class="dots" aria-label="Stations"></div>
-    <div id="listeners" class="listeners" hidden>
-      <span class="lc-main"><b id="lcNum">0</b>&nbsp;listening now</span>
-      <span id="lcDelta" class="lc-delta" aria-hidden="true"></span>
-      <span id="lcFlags" class="lc-flags" aria-hidden="true"></span>
+    <nav class="tuner" aria-label="Stations">
+      <div class="tuner-head">
+        <h1 id="stationName" class="station-name">Pick a station</h1>
+        <canvas id="viz" class="viz" aria-hidden="true"></canvas>
+        <div class="station-nav">
+          <button id="prevBtn" class="nav-arrow nav-prev" aria-label="Previous station">
+            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7" /></svg>
+          </button>
+          <button id="nextBtn" class="nav-arrow nav-next" aria-label="Next station">
+            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5l7 7-7 7" /></svg>
+          </button>
+        </div>
+      </div>
+      <div id="stations" class="stations"></div>
+    </nav>
+    <div class="queue">
+      <button id="queueBtn" type="button" aria-expanded="false" aria-controls="recent">
+        <span>Up next</span><b id="qNext"></b>
+        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 6 5 5 5-5"/></svg>
+      </button>
+      <div id="recent" class="recent"><span>Previous</span><div id="qRecent"></div></div>
     </div>
   </main>
 
-  <aside id="plPanel" class="pl-panel glass" hidden aria-label="Tracklist">
+  <aside id="plPanel" class="pl-panel glass" inert aria-label="Tracklist">
     <div class="pl-head">
       <div class="pl-title">
         <b id="plStation">Tracklist</b>
@@ -203,19 +206,24 @@
             <path d="M16.3 3.9l3.8 3.8L7.5 20.3l-4.9 1.1 1.1-4.9z" />
           </svg>
         </button>
-        <button id="plClose" class="pl-act" type="button" title="Close" aria-label="Close">×</button>
+        <button id="plClose" class="pl-act" type="button" title="Close" aria-label="Close">
+          <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true">
+            <path d="M4 4l16 16M20 4 4 20" />
+          </svg>
+        </button>
       </div>
     </div>
     <div class="pl-sub">
-      <span id="plSubText"></span>
-      <button id="plReset" class="pl-reset" type="button" hidden>Reset station</button>
+      <span class="pl-hint">Drag to reorder · Use the eye to hide tracks</span>
+      <span id="plSubText" aria-live="polite"></span>
+      <button id="plReset" class="pl-reset" type="button" inert>Reset station</button>
     </div>
     <div id="plColors" class="pl-colors" hidden></div>
     <ul id="plList" class="pl-list"></ul>
   </aside>
 
   <footer class="credit">
-    The first &amp; only Forza Horizon online radio — for Horizon 5 &amp; 6 fans. A non-commercial project, made out of love for music &amp; games.
+    <span>Independent fan radio for Forza Horizon 5 &amp; 6</span>
     <span class="credit-links">
       <button id="installBtn" class="credit-link" type="button" hidden>Install app</button><i id="installSep" hidden>·</i>
       <button id="suggestBtn" class="credit-link" type="button">Suggest a track</button>
@@ -226,10 +234,12 @@
     </span>
   </footer>
 
-  <div id="suggestModal" class="modal" hidden>
+  <div id="suggestModal" class="modal" inert>
     <div class="modal-backdrop" data-close></div>
     <div class="modal-card glass" role="dialog" aria-modal="true" aria-labelledby="suggestTitle">
-      <button class="modal-close" data-close aria-label="Close">×</button>
+      <button class="modal-close" data-close aria-label="Close">
+        <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M4 4l16 16M20 4 4 20" /></svg>
+      </button>
       <h2 id="suggestTitle">Suggest a track</h2>
       <p class="modal-sub">What should be on the radio? Artist — title, a station idea, anything.</p>
       <textarea id="suggestText" maxlength="500" rows="4" placeholder="Daft Punk — Aerodynamic"></textarea>
@@ -241,10 +251,12 @@
     </div>
   </div>
 
-  <div id="embedModal" class="modal" hidden>
+  <div id="embedModal" class="modal" inert>
     <div class="modal-backdrop" data-close></div>
     <div class="modal-card glass" role="dialog" aria-modal="true" aria-labelledby="embedTitle">
-      <button class="modal-close" data-close aria-label="Close">×</button>
+      <button class="modal-close" data-close aria-label="Close">
+        <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M4 4l16 16M20 4 4 20" /></svg>
+      </button>
       <h2 id="embedTitle">Embed Forza Radio</h2>
       <p class="modal-sub">Put this mini-player on your site or stream overlay — it plays the live synced broadcast. Edit width/height to taste; the transparent background drops onto any page.</p>
       <textarea id="embedCode" rows="4" readonly></textarea>
@@ -255,7 +267,7 @@
     </div>
   </div>
 
-  <div id="sleepOverlay" class="sleep-overlay" hidden>
+  <div id="sleepOverlay" class="sleep-overlay" inert>
     <div class="sleep-card">
       <svg class="sleep-moon" viewBox="0 0 24 24" width="58" height="58" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
         <path d="M20.5 14.2A8 8 0 0 1 9.8 3.5a7 7 0 1 0 10.7 10.7z" />

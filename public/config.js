@@ -14,4 +14,6 @@
 // levelAudio: выравнивание громкости треков на лету (компрессор + лимитер),
 // чтобы тихие и громкие треки звучали ровнее. По умолчанию включено; поставь
 // false, чтобы отключить.
-window.RADIO_CONFIG = { audioBase: "https://audio.forzaradio.com", audioCors: true, levelAudio: true };
+// Локально /audio даёт Web Audio доступ к трекам даже без копии MP3 на диске.
+const localDev = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
+window.RADIO_CONFIG = { audioBase: localDev ? '/audio' : 'https://audio.forzaradio.com', audioCors: true, levelAudio: true };

@@ -16,16 +16,21 @@ export async function onRequestPost({ request, env }) {
 
 export async function onRequestGet({ env }) {
   if (!env.RADIO_KV) return new Response(null, { status: 501 });
-  const list = await env.RADIO_KV.list({ prefix: 'p:', limit: 1000 });
   const counts = {};
-  for (const k of list.keys) {
-    const c = (k.metadata && k.metadata.c) || 'XX';
-    counts[c] = (counts[c] || 0) + 1;
-  }
+  let cursor, total = 0;
+  do {
+    const page = await env.RADIO_KV.list({ prefix: 'p:', limit: 1000, cursor });
+    total += page.keys.length;
+    for (const k of page.keys) {
+      const c = k.metadata?.c || 'XX';
+      counts[c] = (counts[c] || 0) + 1;
+    }
+    cursor = page.list_complete ? undefined : page.cursor;
+  } while (cursor);
   const countries = Object.entries(counts)
     .filter(([c]) => c && c !== 'XX' && c !== 'T1') // прячем неизвестные / Tor
     .sort((a, b) => b[1] - a[1])
     .slice(0, 6)
     .map(([cc, n]) => ({ cc, n }));
-  return Response.json({ n: list.keys.length, countries }, { headers: { 'cache-control': 'no-store' } });
+  return Response.json({ n: total, countries }, { headers: { 'cache-control': 'no-store' } });
 }

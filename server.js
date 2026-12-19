@@ -4,6 +4,7 @@
 // except production reads a committed manifest.json and streams audio from a CDN.
 import express from 'express';
 import fs from 'node:fs';
+import https from 'node:https';
 import path from 'node:path';
 import { buildManifest, DEFAULTS } from './lib/scan.js';
 
@@ -49,6 +50,32 @@ app.post('/api/suggest', (req, res) => {
 });
 app.get('/api/suggest', (req, res) => res.json(suggestions));
 
+// With no local soundtracks, stream only known manifest entries from the
+// production bucket. Same-origin playback lets Web Audio analyse them in dev.
+let remoteTracks = new Set();
+app.get('/audio/*', (req, res, next) => {
+  const file = req.path.slice('/audio/'.length);
+  if (!remoteTracks.has(file)) return next();
+  const headers = req.headers.range ? { range: req.headers.range } : {};
+  const upstream = https.request({
+    hostname: 'audio.forzaradio.com', path: '/' + file, method: req.method, headers,
+  }, (track) => {
+    for (const name of ['content-type', 'content-length', 'accept-ranges', 'content-range', 'etag', 'last-modified']) {
+      if (track.headers[name]) res.set(name, track.headers[name]);
+    }
+    res.status(track.statusCode);
+    track.on('error', () => res.destroy());
+    track.pipe(res);
+  });
+  upstream.setTimeout(30000, () => upstream.destroy(new Error('Audio timeout')));
+  upstream.on('error', () => {
+    if (!res.headersSent) res.sendStatus(502);
+    else res.destroy();
+  });
+  res.on('close', () => upstream.destroy());
+  upstream.end();
+});
+
 app.use(
   '/audio',
   express.static(soundtracksDir, {
@@ -68,7 +95,9 @@ const server = app.listen(PORT, async () => {
     if (!manifest.stations.length) {
       // No local audio (it lives in R2 on this machine) — don't clobber the
       // committed manifest.json: it IS the production schedule.
-      console.warn('No local soundtracks found — keeping existing public/manifest.json.');
+      const saved = JSON.parse(fs.readFileSync(path.join(publicDir, 'manifest.json'), 'utf8'));
+      remoteTracks = new Set(saved.stations.flatMap(s => s.tracks.map(t => t.path)));
+      console.warn('No local soundtracks found — streaming tracks from the saved manifest.');
     } else {
       fs.writeFileSync(path.join(publicDir, 'manifest.json'), JSON.stringify(manifest));
       const tracks = manifest.stations.reduce((n, s) => n + s.count, 0);
